@@ -515,15 +515,28 @@ class MainWindow(QMainWindow):
             return
         tables = self._time_result["tables"]
         fmt = self.time_format.currentText()
+        ts = _ts()
         if fmt == "xlsx":
-            default = str(self.output_dir / f"时间范围查询_{_ts()}.xlsx")
-            path, _ = QFileDialog.getSaveFileName(
-                self, "导出结果", default, "Excel 文件 (*.xlsx)")
-            if not path:
-                return
-            path = self._ensure_suffix(path, ".xlsx")
-            sheets = [(t["name"], t["headers"], t["rows"]) for t in tables]
-            exporter.save_xlsx(path, sheets)
+            if len(tables) == 1:
+                t = tables[0]
+                default = str(self.output_dir / f"{exporter.safe_filename(t['name'])}_{ts}.xlsx")
+                path, _ = QFileDialog.getSaveFileName(
+                    self, "导出结果", default, "Excel 文件 (*.xlsx)")
+                if not path:
+                    return
+                path = self._ensure_suffix(path, ".xlsx")
+                exporter.save_xlsx(path, [(t["name"], t["headers"], t["rows"])])
+            else:
+                # 多表：每张表各存成一个独立的 xlsx 文件
+                folder = QFileDialog.getExistingDirectory(
+                    self, "选择保存文件夹", str(self.output_dir))
+                if not folder:
+                    return
+                folder = Path(folder)
+                for t in tables:
+                    p = folder / f"{exporter.safe_filename(t['name'])}_{ts}.xlsx"
+                    exporter.save_xlsx(p, [(t["name"], t["headers"], t["rows"])])
+                path = str(folder)
         else:
             folder = QFileDialog.getExistingDirectory(self, "选择保存文件夹", str(self.output_dir))
             if not folder:

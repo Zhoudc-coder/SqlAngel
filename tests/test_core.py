@@ -23,7 +23,7 @@ from config.defaults import build_default_config  # noqa: E402
 from config.schema import load_config, save_config  # noqa: E402
 from core.bin_query import detect_code_type, run_bin_query  # noqa: E402
 from core.convert import format_cell, datetime_to_serial, serial_to_datetime  # noqa: E402
-from core.time_query import drop_empty_columns  # noqa: E402
+from core.time_query import drop_empty_columns, run_time_query  # noqa: E402
 from core import exporter  # noqa: E402
 from core.registry import get_registry  # noqa: E402
 
@@ -186,21 +186,19 @@ class TestExporter(unittest.TestCase):
 
 class TestDateFormat(unittest.TestCase):
     def test_float_serial_to_datetime(self):
-        self.assertEqual(format_cell("TestTime", 0), "1899-12-30 00:00:00")
+        self.assertEqual(format_cell("TestTime", 0), "1900-01-01 00:00:00")
         out = format_cell("TestTime", 46363.5)
         self.assertRegex(out, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
 
     def test_serial_conversions(self):
         import datetime as dt
-        # 起始日：序列号 0 = 1899-12-30
-        self.assertEqual(serial_to_datetime(0, "1899-12-30"), dt.datetime(1899, 12, 30))
-        self.assertEqual(datetime_to_serial(dt.datetime(1899, 12, 30), "1899-12-30"), 0.0)
-        # 整天精确
-        self.assertEqual(serial_to_datetime(46363, "1899-12-30"), dt.datetime(2026, 12, 7))
-        # 带时间的近似（13:00 = 0.54166667 天）
-        self.assertAlmostEqual(
-            datetime_to_serial(dt.datetime(2026, 12, 7, 13, 0, 0), "1899-12-30"),
-            46363.54166667, places=6)
+        # 起始日：序列号 0 = 1900-01-01（SQL Server float 约定）
+        self.assertEqual(serial_to_datetime(0, "1900-01-01"), dt.datetime(1900, 1, 1))
+        self.assertEqual(datetime_to_serial(dt.datetime(1900, 1, 1), "1900-01-01"), 0.0)
+        # 整天精确（round-trip）
+        d = dt.datetime(2026, 12, 7)
+        s = datetime_to_serial(d, "1900-01-01")
+        self.assertEqual(serial_to_datetime(s, "1900-01-01"), d)
 
     def test_datetime_object(self):
         import datetime as dt
@@ -239,6 +237,28 @@ class TestExcludeTestData(unittest.TestCase):
                 self.assertNotIn("TestData", reg.useful_fields(t, include_all=True))
                 checked += 1
         self.assertGreater(checked, 0)
+
+
+class TestTimeQueryFilter(unittest.TestCase):
+    def test_passes_datetime_not_float(self):
+        """回归测试：时间范围查询必须传 datetime 参数，不能传 float 序列号
+        （否则会因隐式类型转换导致 +2 天偏移）。"""
+        import datetime as dt
+        reg = get_registry()
+        recorded = {}
+
+        class Client:
+            def fetch_by_time(self, table, fields, start, end, sn_filter, limit,
+                              on_rows=None):
+                recorded["start"] = start
+                recorded["end"] = end
+                return []
+
+        run_time_query(Client(), reg, ["Table_异音测试"],
+                       dt.datetime(2026, 12, 6, 13, 0, 0),
+                       dt.datetime(2026, 12, 7, 13, 0, 0), None)
+        self.assertIsInstance(recorded["start"], dt.datetime)
+        self.assertIsInstance(recorded["end"], dt.datetime)
 
 
 if __name__ == "__main__":

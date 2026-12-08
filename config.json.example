@@ -18,6 +18,6 @@
     "query_timeout": 600,
     "include_query_code": true,
     "time_query_include_all": false,
-    "date_epoch": "1899-12-30"
+    "date_epoch": "1900-01-01"
   }
 }

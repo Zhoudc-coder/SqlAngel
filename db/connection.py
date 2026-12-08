@@ -173,8 +173,7 @@ class DbClient:
                       on_rows: Any = None) -> list[dict[str, Any]]:
         """按 TestTime 范围查询，可选 SN 模糊过滤，限制行数。
 
-        start/end 为与库内 TestTime 同量纲的 float 序列号（调用方负责转换），
-        这样 WHERE 是 float 对 float 比较，无隐式类型转换，边界精确且更快。
+        start/end 为 Python datetime，直接作为 datetime 参数与库内 TestTime(datetime) 比较。
         on_rows: 可选进度回调，参数为累计已取行数。
         """
         cols = ", ".join(quote_ident(f) for f in fields)

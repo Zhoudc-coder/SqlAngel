@@ -6,7 +6,7 @@ import datetime as _dt
 from typing import Any, Callable
 
 from db.connection import DbClient, DbError
-from .convert import format_cell, datetime_to_serial
+from .convert import format_cell
 from .registry import Registry
 
 ProgressFn = Callable[[int, int, str], None]
@@ -31,12 +31,12 @@ def drop_empty_columns(headers: list[str], rows: list[list]):
 def run_time_query(client: DbClient, registry: Registry, table_names: list[str],
                    start, end, sn_filter: str | None,
                    include_all: bool = False, max_rows: int = 200000,
-                   date_epoch: str = "1899-12-30",
+                   date_epoch: str = "1900-01-01",
                    progress: ProgressFn | None = None) -> dict:
     """执行时间范围查询。
 
-    start/end 为 Python datetime；内部转成与库内 TestTime 同量纲的 float 序列号
-    再做比较，避免隐式类型转换造成的边界误差。
+    start/end 为 Python datetime，直接作为 datetime 参数与库内 TestTime(datetime) 比较，
+    无隐式类型转换，边界精确。
 
     progress 约定：
       progress(-1, -1, msg) 表示“不定总量”的行数进度（msg 带“已查询 N 行”）。
@@ -51,9 +51,6 @@ def run_time_query(client: DbClient, registry: Registry, table_names: list[str],
     errors: list[dict] = []
     total = len(table_names)
 
-    start_v = datetime_to_serial(start, date_epoch)
-    end_v = datetime_to_serial(end, date_epoch)
-
     for idx, name in enumerate(table_names):
         if progress:
             progress(-1, -1, f"正在查询 {name}（第 {idx + 1}/{total} 张表）…")
@@ -67,7 +64,7 @@ def run_time_query(client: DbClient, registry: Registry, table_names: list[str],
                 if progress:
                     progress(-1, -1, f"{name}：已查询 {n} 行")
 
-            raw = client.fetch_by_time(name, fields, start_v, end_v, sn_filter,
+            raw = client.fetch_by_time(name, fields, start, end, sn_filter,
                                        max_rows + 1, on_rows=on_rows)
             truncated = len(raw) > max_rows
             if truncated:

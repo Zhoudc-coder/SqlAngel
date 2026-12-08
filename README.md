@@ -43,7 +43,7 @@ python app.py
 | app.max_rows | 单表最大导出行数（默认 200000，防 Excel 超限） |
 | app.include_query_code | 分Bin汇总首列是否加“查询码”（记录原始输入码） |
 | app.time_query_include_all | 时间查询默认是否导出全部字段（无论是否全字段，`TestData` 都不导出） |
-| app.date_epoch | 日期序列号的起始日（默认 `1899-12-30`，OLE/Excel 约定） |
+| app.date_epoch | 日期序列号起始日（默认 `1900-01-01`；仅当某列真是 float 日期时才用到，一般无需改动） |
 
 ## 数据结构与映射
 
@@ -88,14 +88,10 @@ python app.py
 
 ## 日期格式说明
 
-- `TestTime`/`StartTime`/`EndTime` 等时间列在库里以 float 序列号存储，直接导出会显示成
-  “46464.xxx”。程序会在**导出/预览前统一转成 `YYYY-MM-DD HH:MM:SS`**。
-- 转换在 Python 侧按“值类型”进行（float→日期、日期对象→格式化、字符串→原样），
-  能兼容列类型不统一的情况，且对查询速度影响可忽略（单表最多 20 万行）。
-- **起始日**：经实际数据反推，本系统采用 OLE/Excel 序列号约定 `0 = 1899-12-30`（已作为默认值）。
-  时间范围过滤也会先把起止时间转成同量纲的 float 再比较，保证边界精确。
-  若你的数据实际是 SQL Server 原生 float（`0 = 1900-01-01`，会差 2 天），
-  把 `config.json` 里 `app.date_epoch` 改成 `1900-01-01` 即可。
+- 数据库里的 `TestTime`/`StartTime`/`EndTime` 是 **datetime 类型**。旧版导出用 xlsxwriter 的
+  `write_row` 写 datetime 时，会把它写成“Excel 序列号 + 常规格式”（Excel 里显示成 46464.xxx）。
+  程序现在会在**导出/预览前把 datetime 统一转成 `YYYY-MM-DD HH:MM:SS` 字符串**，Excel 直接显示为日期。
+- 时间范围过滤直接以 **datetime 参数** 与库内 `TestTime` 比较，无隐式类型转换，边界精确。
 - 时间范围查询默认（“有用字段”）会**自动剔除整列全空的废弃字段**（如 `最大值`、`对应角度`），
   并**过滤掉 SN 为空的无效记录**；勾选“导出全部字段”则保留所有字段（仍不含 `TestData`/`JsonData`）。
 
