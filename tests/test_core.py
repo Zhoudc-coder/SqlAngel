@@ -22,6 +22,8 @@ sys.path.insert(0, str(ROOT))
 from config.defaults import build_default_config  # noqa: E402
 from config.schema import load_config, save_config  # noqa: E402
 from core.bin_query import detect_code_type, run_bin_query  # noqa: E402
+from core.convert import format_cell, datetime_to_serial, serial_to_datetime  # noqa: E402
+from core.time_query import drop_empty_columns  # noqa: E402
 from core import exporter  # noqa: E402
 from core.registry import get_registry  # noqa: E402
 
@@ -180,6 +182,63 @@ class TestExporter(unittest.TestCase):
             self.assertIn("Sheet1", wb.sheetnames)
             self.assertEqual(wb["Sheet1"].cell(2, 2).value, 1.5)
             self.assertEqual(wb["Sheet1"].cell(4, 2).value, "中文")
+
+
+class TestDateFormat(unittest.TestCase):
+    def test_float_serial_to_datetime(self):
+        self.assertEqual(format_cell("TestTime", 0), "1899-12-30 00:00:00")
+        out = format_cell("TestTime", 46363.5)
+        self.assertRegex(out, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+
+    def test_serial_conversions(self):
+        import datetime as dt
+        # 起始日：序列号 0 = 1899-12-30
+        self.assertEqual(serial_to_datetime(0, "1899-12-30"), dt.datetime(1899, 12, 30))
+        self.assertEqual(datetime_to_serial(dt.datetime(1899, 12, 30), "1899-12-30"), 0.0)
+        # 整天精确
+        self.assertEqual(serial_to_datetime(46363, "1899-12-30"), dt.datetime(2026, 12, 7))
+        # 带时间的近似（13:00 = 0.54166667 天）
+        self.assertAlmostEqual(
+            datetime_to_serial(dt.datetime(2026, 12, 7, 13, 0, 0), "1899-12-30"),
+            46363.54166667, places=6)
+
+    def test_datetime_object(self):
+        import datetime as dt
+        self.assertEqual(format_cell("TestTime", dt.datetime(2026, 12, 1, 8, 34, 13)),
+                         "2026-12-01 08:34:13")
+
+    def test_non_date_field_untouched(self):
+        self.assertEqual(format_cell("MaxTorque_1", 1.5), 1.5)
+        self.assertEqual(format_cell("TestTime", "2026-06-09 19:29:28.590"),
+                         "2026-06-09 19:29:28.590")
+
+
+class TestDropEmptyColumns(unittest.TestCase):
+    def test_drops_all_empty(self):
+        headers = ["SN", "最大值", "对应角度", "Angle"]
+        rows = [["A", None, "", 1.5], ["B", None, "", 2.5]]
+        new_headers, new_rows, dropped = drop_empty_columns(headers, rows)
+        self.assertEqual(new_headers, ["SN", "Angle"])
+        self.assertEqual(dropped, ["最大值", "对应角度"])
+        self.assertEqual(new_rows, [["A", 1.5], ["B", 2.5]])
+
+    def test_keeps_partially_empty(self):
+        headers = ["SN", "值"]
+        rows = [["A", 1.0], ["B", None]]
+        new_headers, new_rows, dropped = drop_empty_columns(headers, rows)
+        self.assertEqual(new_headers, ["SN", "值"])
+        self.assertEqual(dropped, [])
+
+
+class TestExcludeTestData(unittest.TestCase):
+    def test_all_fields_excludes_testdata(self):
+        reg = get_registry()
+        checked = 0
+        for t in reg.tables:
+            if "TestData" in t["fields"]:
+                self.assertNotIn("TestData", reg.useful_fields(t, include_all=True))
+                checked += 1
+        self.assertGreater(checked, 0)
 
 
 if __name__ == "__main__":

@@ -119,8 +119,13 @@ class DbClient:
         finally:
             self.close()
 
-    def execute(self, sql: str, params: list | tuple | None = None) -> list[dict[str, Any]]:
-        """执行 SQL 并返回 dict 行列表。"""
+    def execute(self, sql: str, params: list | tuple | None = None,
+                on_rows: Any = None) -> list[dict[str, Any]]:
+        """执行 SQL 并返回 dict 行列表。
+
+        on_rows: 可选回调，每取满一批（10000 行）后调用一次，参数为累计已取行数，
+        用于在大数据量查询时向界面报告“已查询 N 行”的进度。
+        """
         conn = self.connection
         cursor = conn.cursor()
         try:
@@ -144,6 +149,8 @@ class DbClient:
                 break
             for raw in batch:
                 rows.append({cols[i]: raw[i] for i in range(len(cols))})
+            if on_rows:
+                on_rows(len(rows))
         cursor.close()
         return rows
 
@@ -162,16 +169,24 @@ class DbClient:
         return rows[0] if rows else None
 
     def fetch_by_time(self, table: str, fields: list[str], start, end,
-                      sn_filter: str | None, limit: int) -> list[dict[str, Any]]:
-        """按 TestTime 范围查询，可选 SN 模糊过滤，限制行数。"""
+                      sn_filter: str | None, limit: int,
+                      on_rows: Any = None) -> list[dict[str, Any]]:
+        """按 TestTime 范围查询，可选 SN 模糊过滤，限制行数。
+
+        start/end 为与库内 TestTime 同量纲的 float 序列号（调用方负责转换），
+        这样 WHERE 是 float 对 float 比较，无隐式类型转换，边界精确且更快。
+        on_rows: 可选进度回调，参数为累计已取行数。
+        """
         cols = ", ".join(quote_ident(f) for f in fields)
         sql = (
             f"SELECT TOP ({int(limit)}) {cols} FROM {quote_ident(table)} "
             f"WHERE {quote_ident('TestTime')} >= ? AND {quote_ident('TestTime')} <= ?"
         )
         params: list[Any] = [start, end]
+        # 过滤空 SN（与参照程序一致，排除 SN 为 NULL/空串的无效记录）
+        sql += f" AND {quote_ident('SN')} IS NOT NULL AND {quote_ident('SN')} <> ''"
         if sn_filter:
             sql += f" AND {quote_ident('SN')} LIKE ?"
             params.append(sn_filter)
         sql += f" ORDER BY {quote_ident('TestTime')}"
-        return self.execute(sql, params)
+        return self.execute(sql, params, on_rows=on_rows)

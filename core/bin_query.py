@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from db.connection import DbClient, DbError
+from .convert import format_cell
 from .registry import Registry
 
 ProgressFn = Callable[[int, int, str], None]
@@ -42,17 +43,20 @@ def _resolve_bracket_sn(client: DbClient, mapping: dict, code: str, code_type: s
     return str(row.get(cs_field) or ""), str(row.get(sn_field) or "")
 
 
-def _query_step(client: DbClient, step: dict, key_value: str) -> list[tuple[str, Any]]:
+def _query_step(client: DbClient, step: dict, key_value: str,
+                date_epoch: str) -> list[tuple[str, Any]]:
     """按一步查询，返回 [(output_name, value), ...]。"""
     fields = [o["db"] for o in step["outputs"]]
     row = client.fetch_latest_by_sn(step["table"], step["sn_field"], key_value, fields) if key_value else None
     if row is None:
         return [(o["name"], "") for o in step["outputs"]]
-    return [(o["name"], row.get(o["db"], "")) for o in step["outputs"]]
+    return [(o["name"], format_cell(o["db"], row.get(o["db"], ""), date_epoch))
+            for o in step["outputs"]]
 
 
 def run_bin_query(client: DbClient, registry: Registry, codes: list[str],
                   include_query_code: bool = True,
+                  date_epoch: str = "1900-01-01",
                   progress: ProgressFn | None = None) -> dict:
     """执行分Bin查询。
 
@@ -98,7 +102,7 @@ def run_bin_query(client: DbClient, registry: Registry, codes: list[str],
                 else:  # M
                     key_value = m_codes.get(step.get("key_source", ""), "")
 
-                pairs = _query_step(client, step, key_value)
+                pairs = _query_step(client, step, key_value, date_epoch)
                 # 记录 SNB/SNC 供后续 M 码表使用
                 if step["table"] == "Table_CA_CS绑码":
                     row_map = dict(pairs)

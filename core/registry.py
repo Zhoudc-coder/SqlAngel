@@ -15,6 +15,9 @@ else:
 # 时间范围查询时默认保留的“有用公共字段”（其余公共字段多为冗余/技术字段）
 DEFAULT_COMMON_FIELDS = ["SN", "TestTime", "Result"]
 
+# 任何情况下都不导出的字段：TestData/JsonData 是整条记录的 JSON 快照，内容极大，拖慢查询。
+EXCLUDED_FIELDS = {"TestData", "JsonData"}
+
 
 def _load(name: str) -> dict:
     p = _DATA_DIR / name
@@ -43,10 +46,10 @@ class Registry:
         include_all=True ：全部字段。
         """
         if include_all:
-            return list(table["fields"])
+            return [f for f in table["fields"] if f not in EXCLUDED_FIELDS]
         fields = [f for f in DEFAULT_COMMON_FIELDS if f in table["fields"]]
         fields += [f for f in table["business_fields"] if f not in fields]
-        return fields
+        return [f for f in fields if f not in EXCLUDED_FIELDS]
 
     # ---- 分Bin 映射的便捷读取 ----
 

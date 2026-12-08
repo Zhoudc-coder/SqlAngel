@@ -42,7 +42,8 @@ python app.py
 | app.output_dir | 导出目录（留空 = 程序目录下 `output/`） |
 | app.max_rows | 单表最大导出行数（默认 200000，防 Excel 超限） |
 | app.include_query_code | 分Bin汇总首列是否加“查询码”（记录原始输入码） |
-| app.time_query_include_all | 时间查询默认是否导出全部字段 |
+| app.time_query_include_all | 时间查询默认是否导出全部字段（无论是否全字段，`TestData` 都不导出） |
+| app.date_epoch | 日期序列号的起始日（默认 `1899-12-30`，OLE/Excel 约定） |
 
 ## 数据结构与映射
 
@@ -84,6 +85,19 @@ python app.py
 
 - 分Bin为按 `SN` 点查，建议在 `SN`、`CS中支撑_Sn` 上建索引。
 - 时间范围为按 `TestTime` 区间扫表，建议在 `TestTime` 上建索引，否则 300 万行全表扫描会较慢。
+
+## 日期格式说明
+
+- `TestTime`/`StartTime`/`EndTime` 等时间列在库里以 float 序列号存储，直接导出会显示成
+  “46464.xxx”。程序会在**导出/预览前统一转成 `YYYY-MM-DD HH:MM:SS`**。
+- 转换在 Python 侧按“值类型”进行（float→日期、日期对象→格式化、字符串→原样），
+  能兼容列类型不统一的情况，且对查询速度影响可忽略（单表最多 20 万行）。
+- **起始日**：经实际数据反推，本系统采用 OLE/Excel 序列号约定 `0 = 1899-12-30`（已作为默认值）。
+  时间范围过滤也会先把起止时间转成同量纲的 float 再比较，保证边界精确。
+  若你的数据实际是 SQL Server 原生 float（`0 = 1900-01-01`，会差 2 天），
+  把 `config.json` 里 `app.date_epoch` 改成 `1900-01-01` 即可。
+- 时间范围查询默认（“有用字段”）会**自动剔除整列全空的废弃字段**（如 `最大值`、`对应角度`），
+  并**过滤掉 SN 为空的无效记录**；勾选“导出全部字段”则保留所有字段（仍不含 `TestData`/`JsonData`）。
 
 ## 打包（可选）
 

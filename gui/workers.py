@@ -38,12 +38,13 @@ class Worker(QThread):
 
 
 def make_bin_task(conn_cfg: dict, query_timeout: int, registry, codes: list[str],
-                  include_query_code: bool):
+                  include_query_code: bool, date_epoch: str):
     def task(progress=None):
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
-            return run_bin_query(client, registry, codes, include_query_code, progress=progress)
+            return run_bin_query(client, registry, codes, include_query_code,
+                                 date_epoch=date_epoch, progress=progress)
         finally:
             client.close()
     return task
@@ -51,13 +52,14 @@ def make_bin_task(conn_cfg: dict, query_timeout: int, registry, codes: list[str]
 
 def make_time_task(conn_cfg: dict, query_timeout: int, registry, table_names: list[str],
                    start, end, sn_filter: str | None, include_all: bool,
-                   max_rows: int):
+                   max_rows: int, date_epoch: str):
     def task(progress=None):
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
             return run_time_query(client, registry, table_names, start, end, sn_filter,
-                                  include_all, max_rows, progress=progress)
+                                  include_all, max_rows, date_epoch=date_epoch,
+                                  progress=progress)
         finally:
             client.close()
     return task

@@ -42,6 +42,7 @@ def build_default_config() -> dict:
             "query_timeout": 600,
             "include_query_code": True,
             "time_query_include_all": False,
+            "date_epoch": "1899-12-30",
         },
     }
 

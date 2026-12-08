@@ -64,6 +64,7 @@ def _coerce(cfg: dict) -> dict:
     as_int(app, "query_timeout", 600)
     as_bool(app, "include_query_code", True)
     as_bool(app, "time_query_include_all", False)
+    as_str(app, "date_epoch", "1899-12-30")
     return cfg
 
 
