@@ -1,0 +1,822 @@
+{
+  "resolve": {
+    "table": "Table_Bracket绑码",
+    "D": {
+      "sn_field": "SN",
+      "cs_field": "CS中支撑_Sn"
+    },
+    "7": {
+      "sn_field": "CS中支撑_Sn",
+      "cs_field": "SN"
+    }
+  },
+  "steps": [
+    {
+      "table": "Table_Bracket绑码",
+      "key_type": "D",
+      "sn_field": "SN",
+      "outputs": [
+        {
+          "db": "SN",
+          "name": "SN"
+        },
+        {
+          "db": "CS中支撑_Sn",
+          "name": "CS中支撑_Sn"
+        },
+        {
+          "db": "Bracket_MD_S_C2177P602__Sn",
+          "name": "Bracket_MD_S_C2177P602__Sn"
+        },
+        {
+          "db": "Bracket_MD_S_C2177P602_1_滑轨1",
+          "name": "Bracket_MD_S_C2177P602_1_滑轨1"
+        },
+        {
+          "db": "Bracket_MD_S_C2177P602_2_滑轨2",
+          "name": "Bracket_MD_S_C2177P602_2_滑轨2"
+        },
+        {
+          "db": "Bracket_MD_S_C2177P602_3_滑轨3",
+          "name": "Bracket_MD_S_C2177P602_3_滑轨3"
+        },
+        {
+          "db": "Bracket_MD_S_C2177P602_4_尾部宽度",
+          "name": "Bracket_MD_S_C2177P602_4_尾部宽度"
+        },
+        {
+          "db": "Bracket_TB_S_C2177P603__Sn",
+          "name": "Bracket_TB_S_C2177P603__Sn"
+        },
+        {
+          "db": "Bracket_TB_S_C2177P603_1_滑轨1",
+          "name": "Bracket_TB_S_C2177P603_1_滑轨1"
+        },
+        {
+          "db": "Bracket_TB_S_C2177P603_2_滑轨2",
+          "name": "Bracket_TB_S_C2177P603_2_滑轨2"
+        },
+        {
+          "db": "Bracket_TB_S_C2177P603_3_滑轨3",
+          "name": "Bracket_TB_S_C2177P603_3_滑轨3"
+        },
+        {
+          "db": "Bracket_TB_S_C2177P603_4_尾部宽度",
+          "name": "Bracket_TB_S_C2177P603_4_尾部宽度"
+        },
+        {
+          "db": "Bracket_TB_N_C2177P605__Sn",
+          "name": "Bracket_TB_N_C2177P605__Sn"
+        },
+        {
+          "db": "Bracket_TB_N_C2177P605_1_滑轨1",
+          "name": "Bracket_TB_N_C2177P605_1_滑轨1"
+        },
+        {
+          "db": "Bracket_TB_N_C2177P605_2_滑轨2",
+          "name": "Bracket_TB_N_C2177P605_2_滑轨2"
+        },
+        {
+          "db": "Bracket_TB_N_C2177P605_3_滑轨3",
+          "name": "Bracket_TB_N_C2177P605_3_滑轨3"
+        },
+        {
+          "db": "Bracket_TB_N_C2177P605_4_尾部宽度",
+          "name": "Bracket_TB_N_C2177P605_4_尾部宽度"
+        },
+        {
+          "db": "Bracket_MD_N_C2177P604_1_滑轨1",
+          "name": "Bracket_MD_N_C2177P604_1_滑轨1"
+        },
+        {
+          "db": "Bracket_MD_N_C2177P604_2_滑轨2",
+          "name": "Bracket_MD_N_C2177P604_2_滑轨2"
+        },
+        {
+          "db": "Bracket_MD_N_C2177P604_3_滑轨3",
+          "name": "Bracket_MD_N_C2177P604_3_滑轨3"
+        },
+        {
+          "db": "Bracket_MD_N_C2177P604_4_尾部宽度",
+          "name": "Bracket_MD_N_C2177P604_4_尾部宽度"
+        },
+        {
+          "db": "Pin_Sink_Floor_C2177Z535_批次号",
+          "name": "Pin_Sink_Floor_C2177Z535_批次号"
+        },
+        {
+          "db": "Pin_Swing_Arm_C2177Z634-1_批次号",
+          "name": "Pin_Swing_Arm_C2177Z634-1_批次号"
+        },
+        {
+          "db": "Pin_Swing_Arm_C2177Z634-2_批次号",
+          "name": "Pin_Swing_Arm_C2177Z634-2_批次号"
+        },
+        {
+          "db": "Pin_Swing_Arm_C2177Z634-3_批次号",
+          "name": "Pin_Swing_Arm_C2177Z634-3_批次号"
+        },
+        {
+          "db": "Pin_Swing_Arm_C2177Z634-4_批次号",
+          "name": "Pin_Swing_Arm_C2177Z634-4_批次号"
+        },
+        {
+          "db": "Pin_Swing_Arm_Mid_C2177Z636-1_批次号",
+          "name": "Pin_Swing_Arm_Mid_C2177Z636-1_批次号"
+        },
+        {
+          "db": "Pin_Swing_Arm_Mid_C2177Z636-2_批次号",
+          "name": "Pin_Swing_Arm_Mid_C2177Z636-2_批次号"
+        },
+        {
+          "db": "Screw_CA_CS_C2177P542_批次号",
+          "name": "Screw_CA_CS_C2177P542_批次号"
+        },
+        {
+          "db": "配料号N_AH",
+          "name": "配料号N_AH"
+        },
+        {
+          "db": "配料号S_AH",
+          "name": "配料号S_AH"
+        },
+        {
+          "db": "TestTime",
+          "name": "Table_Bracket绑码Time"
+        }
+      ]
+    },
+    {
+      "table": "Table_浮板绑码",
+      "key_type": "D",
+      "sn_field": "SN",
+      "outputs": [
+        {
+          "db": "SN_Floor_L",
+          "name": "SN_Floor_L"
+        },
+        {
+          "db": "SN_Floor_R",
+          "name": "SN_Floor_R"
+        },
+        {
+          "db": "TestTime",
+          "name": "Table_浮板绑码Time"
+        }
+      ]
+    },
+    {
+      "table": "Table_中框锁螺丝",
+      "key_type": "D",
+      "sn_field": "SN",
+      "outputs": [
+        {
+          "db": "ZK-R",
+          "name": "ZK-R"
+        },
+        {
+          "db": "ZK-L",
+          "name": "ZK-L"
+        },
+        {
+          "db": "MaxTorque_1",
+          "name": "MaxTorque_1"
+        },
+        {
+          "db": "MaxAngle_1_degree",
+          "name": "MaxAngle_1_degree"
+        },
+        {
+          "db": "MaxTorque_2",
+          "name": "MaxTorque_2"
+        },
+        {
+          "db": "MaxAngle_2_degree",
+          "name": "MaxAngle_2_degree"
+        },
+        {
+          "db": "MaxTorque_3",
+          "name": "MaxTorque_3"
+        },
+        {
+          "db": "MaxAngle_3_degree",
+          "name": "MaxAngle_3_degree"
+        },
+        {
+          "db": "MaxTorque_4",
+          "name": "MaxTorque_4"
+        },
+        {
+          "db": "MaxAngle_4_degree",
+          "name": "MaxAngle_4_degree"
+        },
+        {
+          "db": "MaxTorque_5",
+          "name": "MaxTorque_5"
+        },
+        {
+          "db": "MaxAngle_5_degree",
+          "name": "MaxAngle_5_degree"
+        },
+        {
+          "db": "MaxTorque_6",
+          "name": "MaxTorque_6"
+        },
+        {
+          "db": "MaxAngle_6_degree",
+          "name": "MaxAngle_6_degree"
+        },
+        {
+          "db": "MaxTorque_7",
+          "name": "MaxTorque_7"
+        },
+        {
+          "db": "MaxAngle_7_degree",
+          "name": "MaxAngle_7_degree"
+        },
+        {
+          "db": "MaxTorque_8",
+          "name": "MaxTorque_8"
+        },
+        {
+          "db": "MaxAngle_8_degree",
+          "name": "MaxAngle_8_degree"
+        },
+        {
+          "db": "MaxTorque_9",
+          "name": "MaxTorque_9"
+        },
+        {
+          "db": "MaxAngle_9_degree",
+          "name": "MaxAngle_9_degree"
+        },
+        {
+          "db": "MaxTorque_10",
+          "name": "MaxTorque_10"
+        },
+        {
+          "db": "MaxAngle_10_degree",
+          "name": "MaxAngle_10_degree"
+        },
+        {
+          "db": "MaxTorque_11",
+          "name": "MaxTorque_11"
+        },
+        {
+          "db": "MaxAngle_11_degree",
+          "name": "MaxAngle_11_degree"
+        },
+        {
+          "db": "MaxTorque_12",
+          "name": "MaxTorque_12"
+        },
+        {
+          "db": "MaxAngle_12_degree",
+          "name": "MaxAngle_12_degree"
+        },
+        {
+          "db": "MaxTorque_13",
+          "name": "MaxTorque_13"
+        },
+        {
+          "db": "MaxAngle_13_degree",
+          "name": "MaxAngle_13_degree"
+        },
+        {
+          "db": "MaxTorque_14",
+          "name": "MaxTorque_14"
+        },
+        {
+          "db": "MaxAngle_14_degree",
+          "name": "MaxAngle_14_degree"
+        },
+        {
+          "db": "MaxTorque_15",
+          "name": "MaxTorque_15"
+        },
+        {
+          "db": "MaxAngle_15_degree",
+          "name": "MaxAngle_15_degree"
+        },
+        {
+          "db": "MaxTorque_16",
+          "name": "MaxTorque_16"
+        },
+        {
+          "db": "MaxAngle_16_degree",
+          "name": "MaxAngle_16_degree"
+        },
+        {
+          "db": "MaxTorque_17",
+          "name": "MaxTorque_17"
+        },
+        {
+          "db": "MaxAngle_17_degree",
+          "name": "MaxAngle_17_degree"
+        },
+        {
+          "db": "MaxTorque_18",
+          "name": "MaxTorque_18"
+        },
+        {
+          "db": "MaxAngle_18_degree",
+          "name": "MaxAngle_18_degree"
+        },
+        {
+          "db": "MaxTorque_19",
+          "name": "MaxTorque_19"
+        },
+        {
+          "db": "MaxAngle_19_degree",
+          "name": "MaxAngle_19_degree"
+        },
+        {
+          "db": "MaxTorque_20",
+          "name": "MaxTorque_20"
+        },
+        {
+          "db": "MaxAngle_20_degree",
+          "name": "MaxAngle_20_degree"
+        },
+        {
+          "db": "TestTime",
+          "name": "Table_中框锁螺丝Time"
+        }
+      ]
+    },
+    {
+      "table": "Table_Base触摸屏",
+      "key_type": "7",
+      "sn_field": "SN",
+      "outputs": [
+        {
+          "db": "CS+ARM_BASE（C2177P306）-E",
+          "name": "Table_Base触摸屏_CS+ARM_BASE（C2177P306）-E"
+        },
+        {
+          "db": "1",
+          "name": "Table_Base触摸屏_1"
+        },
+        {
+          "db": "2",
+          "name": "Table_Base触摸屏_2"
+        },
+        {
+          "db": "CS+ARM_BASE（C2177P306）-A",
+          "name": "Table_Base触摸屏_CS+ARM_BASE（C2177P306）-A"
+        },
+        {
+          "db": "CS+ARM_BASE_MID（C2177P507）-D",
+          "name": "Table_Base触摸屏_CS+ARM_BASE_MID（C2177P507）-D"
+        },
+        {
+          "db": "CS+ARM_BASE_MID（C2177P507）-C",
+          "name": "Table_Base触摸屏_CS+ARM_BASE_MID（C2177P507）-C"
+        },
+        {
+          "db": "CS+ARM_BASE（C2177P306）-B",
+          "name": "Table_Base触摸屏_CS+ARM_BASE（C2177P306）-B"
+        },
+        {
+          "db": "CS+ARM_BASE（C2177P514)-E",
+          "name": "Table_Base触摸屏_CS+ARM_BASE（C2177P514)-E"
+        },
+        {
+          "db": "CS+ARM_BASE（C2177P306）-F",
+          "name": "Table_Base触摸屏_CS+ARM_BASE（C2177P306）-F"
+        },
+        {
+          "db": "CS+Arm_Base_Mid-C",
+          "name": "Table_Base触摸屏_CS+Arm_Base_Mid-C"
+        },
+        {
+          "db": "CS+Arm_Base_Mid-D",
+          "name": "Table_Base触摸屏_CS+Arm_Base_Mid-D"
+        },
+        {
+          "db": "CS+Arm_Base-A",
+          "name": "Table_Base触摸屏_CS+Arm_Base-A"
+        },
+        {
+          "db": "CS+Arm_Base-F",
+          "name": "Table_Base触摸屏_CS+Arm_Base-F"
+        },
+        {
+          "db": "CS+Arm_Base-B",
+          "name": "Table_Base触摸屏_CS+Arm_Base-B"
+        },
+        {
+          "db": "CS+Arm_Base-E",
+          "name": "Table_Base触摸屏_CS+Arm_Base-E"
+        },
+        {
+          "db": "批次号",
+          "name": "Table_Base触摸屏_批次号"
+        },
+        {
+          "db": "ruler1",
+          "name": "Table_Base触摸屏_ruler1"
+        },
+        {
+          "db": "ruler2",
+          "name": "Table_Base触摸屏_ruler2"
+        },
+        {
+          "db": "rulerC",
+          "name": "Table_Base触摸屏_rulerC"
+        },
+        {
+          "db": "rulerD",
+          "name": "Table_Base触摸屏_rulerD"
+        },
+        {
+          "db": "TestTime",
+          "name": "Table_Base触摸屏Time"
+        }
+      ]
+    },
+    {
+      "table": "Table_Base模组绑码",
+      "key_type": "7",
+      "sn_field": "SN",
+      "outputs": [
+        {
+          "db": "Swing_Arm_Mid_C2177P630-1__Sn",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P630-1__Sn"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P630-1_C_弧轨厚度",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P630-1_C_弧轨厚度"
+        },
+        {
+          "db": "Arm_Base_Mid_C2177P507__Sn",
+          "name": "Table_Base模组绑码_Arm_Base_Mid_C2177P507__Sn"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P630-2__Sn",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P630-2__Sn"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P630-2_D_弧轨厚度",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P630-2_D_弧轨厚度"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P630-1_批次号1",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P630-1_批次号1"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P630-2_批次号1",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P630-2_批次号1"
+        },
+        {
+          "db": "Arm_Base_Mid_C2177P507_批次号1",
+          "name": "Table_Base模组绑码_Arm_Base_Mid_C2177P507_批次号1"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P830-1_C_弧轨厚度",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P830-1_C_弧轨厚度"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P830-1_批次号1",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P830-1_批次号1"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P830-2_D_弧轨厚度",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P830-2_D_弧轨厚度"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P830-2_批次号1",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P830-2_批次号1"
+        },
+        {
+          "db": "Arm_Base_Mid_C2177P507_批次号",
+          "name": "Table_Base模组绑码_Arm_Base_Mid_C2177P507_批次号"
+        },
+        {
+          "db": "配料号N",
+          "name": "Table_Base模组绑码_配料号N"
+        },
+        {
+          "db": "配料号S",
+          "name": "Table_Base模组绑码_配料号S"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P630-1_批次号",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P630-1_批次号"
+        },
+        {
+          "db": "Swing_Arm_Mid_C2177P630-2_批次号",
+          "name": "Table_Base模组绑码_Swing_Arm_Mid_C2177P630-2_批次号"
+        },
+        {
+          "db": "TestTime",
+          "name": "Table_Base模组绑码Time"
+        }
+      ]
+    },
+    {
+      "table": "Table_CA_CS绑码",
+      "key_type": "7",
+      "sn_field": "SN",
+      "outputs": [
+        {
+          "db": "SNB",
+          "name": "SNB"
+        },
+        {
+          "db": "SNC",
+          "name": "SNC"
+        },
+        {
+          "db": "TestTime",
+          "name": "Table_CA_CS绑码Time"
+        }
+      ]
+    },
+    {
+      "table": "Table_CS模组绑码",
+      "key_type": "7",
+      "sn_field": "SN",
+      "outputs": [
+        {
+          "db": "Swing_Arm_C2177P614-2__Sn",
+          "name": "Swing_Arm_C2177P614-2__Sn"
+        },
+        {
+          "db": "Swing_Arm_C2177P614-2_E_弧轨宽度",
+          "name": "Swing_Arm_C2177P614-2_E_弧轨宽度"
+        },
+        {
+          "db": "Swing_Arm_C2177P614-2_E_弧轨厚度",
+          "name": "Swing_Arm_C2177P614-2_E_弧轨厚度"
+        },
+        {
+          "db": "Swing_Arm_C2177P614-2_E_尾部宽度",
+          "name": "Swing_Arm_C2177P614-2_E_尾部宽度"
+        },
+        {
+          "db": "Swing_Arm_C2177P614-2_E_孔径",
+          "name": "Swing_Arm_C2177P614-2_E_孔径"
+        },
+        {
+          "db": "Arm_Base_C2177P606-2__Sn",
+          "name": "Arm_Base_C2177P606-2__Sn"
+        },
+        {
+          "db": "Arm_Base_C2177P606-2_EF_弧槽宽度",
+          "name": "Arm_Base_C2177P606-2_EF_弧槽宽度"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-2__Sn",
+          "name": "Swing_Arm_Mirror_C2177P615-2__Sn"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-2_F_弧轨宽度",
+          "name": "Swing_Arm_Mirror_C2177P615-2_F_弧轨宽度"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-2_F_弧轨厚度",
+          "name": "Swing_Arm_Mirror_C2177P615-2_F_弧轨厚度"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-2_F_尾部宽度",
+          "name": "Swing_Arm_Mirror_C2177P615-2_F_尾部宽度"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-2_F_孔径",
+          "name": "Swing_Arm_Mirror_C2177P615-2_F_孔径"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-1__Sn",
+          "name": "Swing_Arm_Mirror_C2177P615-1__Sn"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-1_A_弧轨宽度",
+          "name": "Swing_Arm_Mirror_C2177P615-1_A_弧轨宽度"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-1_A_弧轨厚度",
+          "name": "Swing_Arm_Mirror_C2177P615-1_A_弧轨厚度"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-1_A_尾部宽度",
+          "name": "Swing_Arm_Mirror_C2177P615-1_A_尾部宽度"
+        },
+        {
+          "db": "Swing_Arm_Mirror_C2177P615-1_A_孔径",
+          "name": "Swing_Arm_Mirror_C2177P615-1_A_孔径"
+        },
+        {
+          "db": "Arm_Base_C2177P606-1__Sn",
+          "name": "Arm_Base_C2177P606-1__Sn"
+        },
+        {
+          "db": "Arm_Base_C2177P606-1_AB_弧槽宽度",
+          "name": "Arm_Base_C2177P606-1_AB_弧槽宽度"
+        },
+        {
+          "db": "Swing_Arm_C2177P614-1__Sn",
+          "name": "Swing_Arm_C2177P614-1__Sn"
+        },
+        {
+          "db": "Swing_Arm_C2177P614-1_B_弧轨宽度",
+          "name": "Swing_Arm_C2177P614-1_B_弧轨宽度"
+        },
+        {
+          "db": "Swing_Arm_C2177P614-1_B_弧轨厚度",
+          "name": "Swing_Arm_C2177P614-1_B_弧轨厚度"
+        },
+        {
+          "db": "Swing_Arm_C2177P614-1_B_尾部宽度",
+          "name": "Swing_Arm_C2177P614-1_B_尾部宽度"
+        },
+        {
+          "db": "Swing_Arm_C2177P614-1_B_孔径",
+          "name": "Swing_Arm_C2177P614-1_B_孔径"
+        },
+        {
+          "db": "Screw_CS_C2177P541_批次号",
+          "name": "Screw_CS_C2177P541_批次号"
+        },
+        {
+          "db": "Grade",
+          "name": "Grade"
+        },
+        {
+          "db": "配料号N",
+          "name": "配料号N"
+        },
+        {
+          "db": "配料号S",
+          "name": "配料号S"
+        },
+        {
+          "db": "TestTime",
+          "name": "Table_CS模组绑码Time"
+        }
+      ]
+    },
+    {
+      "table": "Table_CA模组绑码",
+      "key_type": "M",
+      "sn_field": "SN",
+      "key_source": "SNB",
+      "suffix": "snb",
+      "outputs": [
+        {
+          "db": "Slider_Outer_C2177P891__厚度",
+          "name": "Slider_Outer_C2177P891__厚度snb"
+        },
+        {
+          "db": "Slider_Inner_C2177P873__厚度",
+          "name": "Slider_Inner_C2177P873__厚度snb"
+        },
+        {
+          "db": "Slider_Gear_C2177P875__厚度",
+          "name": "Slider_Gear_C2177P875__厚度snb"
+        },
+        {
+          "db": "Slider_Outer_Mirror_C2177P870__厚度",
+          "name": "Slider_Outer_Mirror_C2177P870__厚度snb"
+        },
+        {
+          "db": "Slider_Gear_Mirror_C2177P874__厚度",
+          "name": "Slider_Gear_Mirror_C2177P874__厚度snb"
+        },
+        {
+          "db": "Slider_Inner_Mirror_C2177P872__厚度",
+          "name": "Slider_Inner_Mirror_C2177P872__厚度snb"
+        },
+        {
+          "db": "Gear_C2177Z532-1_批次号",
+          "name": "Gear_C2177Z532-1_批次号snb"
+        },
+        {
+          "db": "Gear_C2177Z532-2_批次号",
+          "name": "Gear_C2177Z532-2_批次号snb"
+        },
+        {
+          "db": "Gear_C2177Z532-3_批次号",
+          "name": "Gear_C2177Z532-3_批次号snb"
+        },
+        {
+          "db": "Gear_C2177Z532-4_批次号",
+          "name": "Gear_C2177Z532-4_批次号snb"
+        },
+        {
+          "db": "Y-Ring_C2177P697_批次号",
+          "name": "Y-Ring_C2177P697_批次号snb"
+        },
+        {
+          "db": "Shaft_C2177Z633_批次号",
+          "name": "Shaft_C2177Z633_批次号snb"
+        },
+        {
+          "db": "Spring_Double_Inner_C2177S537_批次号",
+          "name": "Spring_Double_Inner_C2177S537_批次号snb"
+        },
+        {
+          "db": "Spring_Double_Outer_C2177S538_批次号",
+          "name": "Spring_Double_Outer_C2177S538_批次号snb"
+        },
+        {
+          "db": "Spring_Single_Inner_C2177S539_批次号",
+          "name": "Spring_Single_Inner_C2177S539_批次号snb"
+        },
+        {
+          "db": "Spring_Single_Outer_C2177S540_批次号",
+          "name": "Spring_Single_Outer_C2177S540_批次号snb"
+        },
+        {
+          "db": "配料号",
+          "name": "配料号snb"
+        },
+        {
+          "db": "TestTime",
+          "name": "Table_CA模组绑码Timesnb"
+        }
+      ]
+    },
+    {
+      "table": "Table_CA模组绑码",
+      "key_type": "M",
+      "sn_field": "SN",
+      "key_source": "SNC",
+      "suffix": "snc",
+      "outputs": [
+        {
+          "db": "Slider_Outer_C2177P891__厚度",
+          "name": "Slider_Outer_C2177P891__厚度snc"
+        },
+        {
+          "db": "Slider_Inner_C2177P873__厚度",
+          "name": "Slider_Inner_C2177P873__厚度snc"
+        },
+        {
+          "db": "Slider_Gear_C2177P875__厚度",
+          "name": "Slider_Gear_C2177P875__厚度snc"
+        },
+        {
+          "db": "Slider_Outer_Mirror_C2177P870__厚度",
+          "name": "Slider_Outer_Mirror_C2177P870__厚度snc"
+        },
+        {
+          "db": "Slider_Gear_Mirror_C2177P874__厚度",
+          "name": "Slider_Gear_Mirror_C2177P874__厚度snc"
+        },
+        {
+          "db": "Slider_Inner_Mirror_C2177P872__厚度",
+          "name": "Slider_Inner_Mirror_C2177P872__厚度snc"
+        },
+        {
+          "db": "Gear_C2177Z532-1_批次号",
+          "name": "Gear_C2177Z532-1_批次号snc"
+        },
+        {
+          "db": "Gear_C2177Z532-2_批次号",
+          "name": "Gear_C2177Z532-2_批次号snc"
+        },
+        {
+          "db": "Gear_C2177Z532-3_批次号",
+          "name": "Gear_C2177Z532-3_批次号snc"
+        },
+        {
+          "db": "Gear_C2177Z532-4_批次号",
+          "name": "Gear_C2177Z532-4_批次号snc"
+        },
+        {
+          "db": "Y-Ring_C2177P697_批次号",
+          "name": "Y-Ring_C2177P697_批次号snc"
+        },
+        {
+          "db": "Shaft_C2177Z633_批次号",
+          "name": "Shaft_C2177Z633_批次号snc"
+        },
+        {
+          "db": "Spring_Double_Inner_C2177S537_批次号",
+          "name": "Spring_Double_Inner_C2177S537_批次号snc"
+        },
+        {
+          "db": "Spring_Double_Outer_C2177S538_批次号",
+          "name": "Spring_Double_Outer_C2177S538_批次号snc"
+        },
+        {
+          "db": "Spring_Single_Inner_C2177S539_批次号",
+          "name": "Spring_Single_Inner_C2177S539_批次号snc"
+        },
+        {
+          "db": "Spring_Single_Outer_C2177S540_批次号",
+          "name": "Spring_Single_Outer_C2177S540_批次号snc"
+        },
+        {
+          "db": "配料号",
+          "name": "配料号snc"
+        },
+        {
+          "db": "TestTime",
+          "name": "Table_CA模组绑码Timesnc"
+        }
+      ]
+    }
+  ]
+}

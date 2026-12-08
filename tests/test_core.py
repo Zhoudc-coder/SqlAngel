@@ -1,0 +1,186 @@
+# -*- coding: utf-8 -*-
+"""核心逻辑冒烟测试（不依赖 SQL Server / PySide6 / pyodbc）。
+
+用 FakeClient 模拟数据库，验证：
+  - 数据资产加载（52 表 + 分Bin 185 列）
+  - 码类型识别
+  - 分Bin 级联查询逻辑（D码/7码 入口、SNB/SNC 二次查询、错误处理）
+  - config 读写
+  - xlsx / csv 导出
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from config.defaults import build_default_config  # noqa: E402
+from config.schema import load_config, save_config  # noqa: E402
+from core.bin_query import detect_code_type, run_bin_query  # noqa: E402
+from core import exporter  # noqa: E402
+from core.registry import get_registry  # noqa: E402
+
+
+class FakeClient:
+    """模拟 DbClient，按 (表, 字段值) 匹配返回一行。"""
+
+    def __init__(self, tables: dict[str, list[dict]]):
+        self.tables = tables
+
+    def fetch_latest_by_sn(self, table, sn_field, sn_value, fields):
+        for row in self.tables.get(table, []):
+            if str(row.get(sn_field, "")) == str(sn_value):
+                return {f: row.get(f, "") for f in fields}
+        return None
+
+
+def _build_fake_client() -> FakeClient:
+    tables = {
+        "Table_Bracket绑码": [
+            {"SN": "ABC00001D", "CS中支撑_Sn": "ABC000017",
+             "Bracket_MD_S_C2177P602__Sn": "B1", "配料号S_AH": "L1",
+             "TestTime": "2026-06-01 08:00:00"},
+        ],
+        "Table_浮板绑码": [
+            {"SN": "ABC00001D", "SN_Floor_L": "FL", "SN_Floor_R": "FR",
+             "TestTime": "2026-06-01 08:00:00"},
+        ],
+        "Table_中框锁螺丝": [
+            {"SN": "ABC00001D", "ZK-R": "R1", "ZK-L": "L1", "MaxTorque_1": "1.2",
+             "TestTime": "2026-06-01 08:00:00"},
+        ],
+        "Table_Base触摸屏": [
+            {"SN": "ABC000017", "CS+ARM_BASE（C2177P306）-A": "Bin2# 0.501-0.510",
+             "TestTime": "2026-06-01 08:00:00"},
+        ],
+        "Table_Base模组绑码": [
+            {"SN": "ABC000017", "Swing_Arm_Mid_C2177P630-1__Sn": "M1",
+             "TestTime": "2026-06-01 08:00:00"},
+        ],
+        "Table_CA_CS绑码": [
+            {"SN": "ABC000017", "SNB": "ABC00001M", "SNC": "ABC00002M",
+             "TestTime": "2026-06-01 08:00:00"},
+        ],
+        "Table_CS模组绑码": [
+            {"SN": "ABC000017", "Grade": "A", "配料号N": "N1",
+             "TestTime": "2026-06-01 08:00:00"},
+        ],
+        "Table_CA模组绑码": [
+            {"SN": "ABC00001M", "Slider_Outer_C2177P891__厚度": "2.5",
+             "TestTime": "2026-06-01 08:00:00"},
+            {"SN": "ABC00002M", "Slider_Outer_C2177P891__厚度": "3.5",
+             "TestTime": "2026-06-01 08:00:00"},
+        ],
+    }
+    return FakeClient(tables)
+
+
+class TestDetectCodeType(unittest.TestCase):
+    def test_types(self):
+        self.assertEqual(detect_code_type("ABC00001D"), "D")
+        self.assertEqual(detect_code_type("ABC000017"), "7")
+        self.assertEqual(detect_code_type("ABC00001M"), "M")
+        self.assertEqual(detect_code_type(""), None)
+        self.assertEqual(detect_code_type("ABC00001X"), None)
+
+
+class TestRegistry(unittest.TestCase):
+    def test_tables_and_headers(self):
+        reg = get_registry()
+        self.assertEqual(len(reg.tables), 52)
+        headers = reg.bin_headers(include_query_code=False)
+        self.assertEqual(len(headers), 185)
+        self.assertEqual(headers[0], "SN")
+        self.assertEqual(headers[1], "CS中支撑_Sn")
+        self.assertEqual(len(set(headers)), len(headers))
+
+
+class TestBinQuery(unittest.TestCase):
+    def setUp(self):
+        self.reg = get_registry()
+        self.client = _build_fake_client()
+
+    def _col(self, headers, rows, name):
+        i = headers.index(name)
+        return [r[i] for r in rows]
+
+    def test_d_code_entry(self):
+        res = run_bin_query(self.client, self.reg, ["ABC00001D"], include_query_code=True)
+        self.assertEqual(len(res["errors"]), 0)
+        headers, rows = res["headers"], res["rows"]
+        self.assertEqual(headers[0], "查询码")
+        self.assertEqual(self._col(headers, rows, "SN"), ["ABC00001D"])
+        self.assertEqual(self._col(headers, rows, "CS中支撑_Sn"), ["ABC000017"])
+        self.assertEqual(self._col(headers, rows, "SN_Floor_L"), ["FL"])
+        self.assertEqual(self._col(headers, rows, "SNB"), ["ABC00001M"])
+        self.assertEqual(self._col(headers, rows, "SNC"), ["ABC00002M"])
+        self.assertEqual(self._col(headers, rows, "Slider_Outer_C2177P891__厚度snb"), ["2.5"])
+        self.assertEqual(self._col(headers, rows, "Slider_Outer_C2177P891__厚度snc"), ["3.5"])
+        self.assertEqual(self._col(headers, rows, "Table_Base触摸屏_CS+ARM_BASE（C2177P306）-A"),
+                         ["Bin2# 0.501-0.510"])
+
+    def test_7_code_entry(self):
+        res = run_bin_query(self.client, self.reg, ["ABC000017"], include_query_code=False)
+        headers, rows = res["headers"], res["rows"]
+        self.assertEqual(self._col(headers, rows, "SN"), ["ABC00001D"])
+        self.assertEqual(self._col(headers, rows, "CS中支撑_Sn"), ["ABC000017"])
+
+    def test_bad_code(self):
+        res = run_bin_query(self.client, self.reg, ["ABC00001X"], include_query_code=True)
+        self.assertEqual(len(res["errors"]), 1)
+        self.assertEqual(len(res["rows"][0]), len(res["headers"]))
+
+
+class TestConfig(unittest.TestCase):
+    def test_roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.json"
+            save_config(build_default_config(), p)
+            cfg = load_config(p)
+            self.assertEqual(cfg["connection"]["port"], 1433)
+
+    def test_partial_merge(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.json"
+            p.write_text(json.dumps({"connection": {"server": "10.0.0.1"}}), encoding="utf-8")
+            cfg = load_config(p)
+            self.assertEqual(cfg["connection"]["server"], "10.0.0.1")
+            self.assertEqual(cfg["connection"]["port"], 1433)
+            self.assertTrue("output_dir" in cfg["app"])
+
+
+class TestExporter(unittest.TestCase):
+    def _data(self):
+        headers = ["SN", "值"]
+        rows = [["A", 1.5], ["B", None], ["C", "中文"]]
+        return headers, rows
+
+    def test_csv(self):
+        headers, rows = self._data()
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "out.csv"
+            exporter.save_csv(p, headers, rows)
+            raw = p.read_bytes()
+            self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+            text = p.read_text(encoding="utf-8-sig")
+            self.assertIn("中文", text)
+
+    def test_xlsx(self):
+        headers, rows = self._data()
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "out.xlsx"
+            exporter.save_xlsx(p, [("Sheet1", headers, rows), ("表/2", headers, rows)])
+            import openpyxl
+            wb = openpyxl.load_workbook(p, data_only=True)
+            self.assertIn("Sheet1", wb.sheetnames)
+            self.assertEqual(wb["Sheet1"].cell(2, 2).value, 1.5)
+            self.assertEqual(wb["Sheet1"].cell(4, 2).value, "中文")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

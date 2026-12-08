@@ -1,0 +1,499 @@
+# -*- coding: utf-8 -*-
+"""主窗口：分Bin信息查询 + 时间范围查询。"""
+from __future__ import annotations
+
+import datetime as _dt
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QDateTime
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QComboBox, QDateTimeEdit, QFrame, QHBoxLayout,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+    QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem,
+    QTabWidget, QVBoxLayout, QWidget,
+)
+
+from core import exporter
+from core.registry import Registry
+from .settings_dialog import SettingsDialog
+from .workers import Worker, make_bin_task, make_time_task
+
+PREVIEW_ROW_CAP = 1000
+
+
+def _ts() -> str:
+    return _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, config: dict, config_path: Path, output_dir: Path,
+                 registry: Registry):
+        super().__init__()
+        self.config = config
+        self.config_path = config_path
+        self.output_dir = output_dir
+        self.registry = registry
+
+        self._worker: Worker | None = None
+        self._bin_result: dict | None = None
+        self._time_result: dict | None = None
+
+        self.setWindowTitle("数据直连查询程序")
+        self.resize(1200, 800)
+        self._build_ui()
+
+    # ---------------- UI 结构 ----------------
+    def _build_ui(self) -> None:
+        central = QWidget()
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        root.addWidget(self._build_header())
+
+        body = QWidget()
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(20, 16, 20, 16)
+        body_lay.setSpacing(12)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._build_bin_tab(), "分Bin信息查询")
+        self.tabs.addTab(self._build_time_tab(), "时间范围查询")
+        body_lay.addWidget(self.tabs)
+        root.addWidget(body, 1)
+
+        self.setCentralWidget(central)
+
+    def _build_header(self) -> QFrame:
+        header = QFrame()
+        header.setObjectName("header")
+        hlay = QHBoxLayout(header)
+        hlay.setContentsMargins(24, 16, 24, 16)
+
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        title = QLabel("数据直连查询程序")
+        title.setObjectName("appTitle")
+        subtitle = QLabel("连接 SQL Server · 分Bin 信息查询 · 时间范围查询")
+        subtitle.setObjectName("appSubtitle")
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+        hlay.addLayout(title_box)
+        hlay.addStretch(1)
+
+        self.settings_btn = QPushButton("⚙  设置")
+        self.settings_btn.setObjectName("ghost")
+        self.settings_btn.clicked.connect(self._open_settings)
+        hlay.addWidget(self.settings_btn)
+        return header
+
+    # ---------------- 通用小组件 ----------------
+    def _banner(self, text: str, accent: str) -> QLabel:
+        b = QLabel(text)
+        b.setWordWrap(True)
+        b.setProperty("banner", accent)
+        return b
+
+    def _card(self, title: str, accent: str) -> tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName("card")
+        inner = QVBoxLayout(card)
+        inner.setContentsMargins(18, 16, 18, 18)
+        inner.setSpacing(12)
+        if title:
+            t = QLabel(title)
+            t.setProperty("cardTitle", True)
+            t.setProperty("accent", accent)
+            inner.addWidget(t)
+        return card, inner
+
+    @staticmethod
+    def _hint(text: str) -> QLabel:
+        h = QLabel(text)
+        h.setProperty("hint", True)
+        h.setWordWrap(True)
+        return h
+
+    def _make_log_progress(self) -> tuple[QPlainTextEdit, QProgressBar]:
+        """返回 (日志, 进度条)，用于页面底部。"""
+        log = QPlainTextEdit()
+        log.setReadOnly(True)
+        log.setFixedHeight(80)
+        progress = QProgressBar()
+        progress.setVisible(False)
+        progress.setTextVisible(True)
+        return log, progress
+
+    # ---------------- 分Bin 页 ----------------
+    def _build_bin_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 12, 4, 4)
+        lay.setSpacing(12)
+
+        lay.addWidget(self._banner(
+            "分Bin信息查询：输入一个 D结尾9位码 或 7结尾9位码，自动识别码类型并级联查询 "
+            "8 张关联数据表，一键生成汇总文件。支持批量粘贴（每行一个码）。", "blue"))
+
+        # ① 输入
+        card1, c1 = self._card("① 输入 SN 码", "blue")
+        self.bin_codes = QPlainTextEdit()
+        self.bin_codes.setPlaceholderText("每行一个码，例如：\nXXXX1234D\nXXXX12347")
+        self.bin_codes.setFixedHeight(110)
+        c1.addWidget(self.bin_codes)
+        c1.addWidget(self._hint("D结尾9位码 = Bracket_SN　·　7结尾9位码 = CS_SN　（程序自动识别）"))
+        lay.addWidget(card1)
+
+        # ② 选项
+        card2, c2 = self._card("② 查询选项", "purple")
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.bin_format = QComboBox()
+        self.bin_format.addItems(["xlsx", "csv"])
+        self.bin_include_code = QCheckBox("首列加“查询码”")
+        self.bin_include_code.setChecked(bool(self.config["app"].get("include_query_code", True)))
+        self.bin_query_btn = QPushButton("开始查询")
+        self.bin_query_btn.setObjectName("primary")
+        self.bin_query_btn.clicked.connect(self._on_bin_query)
+        self.bin_export_btn = QPushButton("导出汇总文件")
+        self.bin_export_btn.setObjectName("secondary")
+        self.bin_export_btn.setEnabled(False)
+        self.bin_export_btn.clicked.connect(self._on_bin_export)
+        row.addWidget(QLabel("导出格式:"))
+        row.addWidget(self.bin_format)
+        row.addWidget(self.bin_include_code)
+        row.addStretch(1)
+        row.addWidget(self.bin_query_btn)
+        row.addWidget(self.bin_export_btn)
+        c2.addLayout(row)
+        lay.addWidget(card2)
+
+        # ③ 结果
+        card3, c3 = self._card("③ 查询结果", "green")
+        self.bin_table = QTableWidget()
+        self.bin_table.setAlternatingRowColors(True)
+        self.bin_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        c3.addWidget(self.bin_table)
+        lay.addWidget(card3, 1)
+
+        # 日志 + 进度
+        self.bin_log, self.bin_progress = self._make_log_progress()
+        lay.addWidget(self.bin_progress)
+        lay.addWidget(self.bin_log)
+        return w
+
+    # ---------------- 时间范围页 ----------------
+    def _build_time_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 12, 4, 4)
+        lay.setSpacing(12)
+
+        lay.addWidget(self._banner(
+            "时间范围查询：勾选需要的数据表，按 TestTime 区间批量查询。默认只导出“有用字段”"
+            "（SN / TestTime / Result + 业务字段），可切换为导出全部字段。", "green"))
+
+        # ① 选择数据表
+        card1, c1 = self._card("① 选择数据表", "green")
+        sel_bar = QHBoxLayout()
+        sel_bar.setSpacing(10)
+        self.table_filter = QLineEdit()
+        self.table_filter.setPlaceholderText("筛选表名…")
+        self.table_filter.textChanged.connect(self._filter_tables)
+        all_btn = QPushButton("全选")
+        all_btn.setObjectName("secondary")
+        all_btn.clicked.connect(lambda: self._set_all_tables(True))
+        none_btn = QPushButton("清空")
+        none_btn.setObjectName("secondary")
+        none_btn.clicked.connect(lambda: self._set_all_tables(False))
+        sel_bar.addWidget(self.table_filter, 1)
+        sel_bar.addWidget(all_btn)
+        sel_bar.addWidget(none_btn)
+        c1.addLayout(sel_bar)
+
+        self.table_list = QListWidget()
+        for name in self.registry.table_names():
+            item = QListWidgetItem(name)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.table_list.addItem(item)
+        self.table_list.setMaximumHeight(170)
+        c1.addWidget(self.table_list)
+        lay.addWidget(card1)
+
+        # ② 查询条件
+        card2, c2 = self._card("② 查询条件", "orange")
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.time_start = QDateTimeEdit(QDateTime.currentDateTime().addDays(-1))
+        self.time_end = QDateTimeEdit(QDateTime.currentDateTime())
+        for ed in (self.time_start, self.time_end):
+            ed.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+            ed.setCalendarPopup(True)
+        self.sn_filter = QLineEdit()
+        self.sn_filter.setPlaceholderText("SN 过滤（可选，支持 % 通配符）")
+        self.time_include_all = QCheckBox("导出全部字段")
+        self.time_format = QComboBox()
+        self.time_format.addItems(["xlsx", "csv"])
+        row.addWidget(QLabel("开始时间:"))
+        row.addWidget(self.time_start)
+        row.addWidget(QLabel("结束时间:"))
+        row.addWidget(self.time_end)
+        row.addWidget(self.sn_filter, 1)
+        row.addWidget(self.time_include_all)
+        row.addWidget(QLabel("格式:"))
+        row.addWidget(self.time_format)
+        c2.addLayout(row)
+
+        ctrl = QHBoxLayout()
+        ctrl.setSpacing(10)
+        self.time_query_btn = QPushButton("开始查询")
+        self.time_query_btn.setObjectName("primary")
+        self.time_query_btn.clicked.connect(self._on_time_query)
+        self.time_export_btn = QPushButton("导出结果")
+        self.time_export_btn.setObjectName("secondary")
+        self.time_export_btn.setEnabled(False)
+        self.time_export_btn.clicked.connect(self._on_time_export)
+        ctrl.addStretch(1)
+        ctrl.addWidget(self.time_query_btn)
+        ctrl.addWidget(self.time_export_btn)
+        c2.addLayout(ctrl)
+        lay.addWidget(card2)
+
+        # ③ 结果
+        card3, c3 = self._card("③ 查询结果", "teal")
+        prev = QHBoxLayout()
+        prev.setSpacing(10)
+        prev.addWidget(QLabel("预览表:"))
+        self.preview_combo = QComboBox()
+        self.preview_combo.currentIndexChanged.connect(self._on_preview_changed)
+        prev.addWidget(self.preview_combo, 1)
+        c3.addLayout(prev)
+
+        self.time_table = QTableWidget()
+        self.time_table.setAlternatingRowColors(True)
+        self.time_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        c3.addWidget(self.time_table)
+        lay.addWidget(card3, 1)
+
+        # 日志 + 进度
+        self.time_log, self.time_progress = self._make_log_progress()
+        lay.addWidget(self.time_progress)
+        lay.addWidget(self.time_log)
+        return w
+
+    # ---------------- 工具 ----------------
+    @staticmethod
+    def _log(log: QPlainTextEdit, msg: str) -> None:
+        log.appendPlainText(msg)
+
+    def _fill_table(self, table: QTableWidget, headers: list[str],
+                    rows: list[list], cap: int = PREVIEW_ROW_CAP) -> None:
+        table.clear()
+        table.setColumnCount(len(headers))
+        table.setHorizontalHeaderLabels([str(h) for h in headers])
+        shown = rows[:cap]
+        table.setRowCount(len(shown))
+        for r, row in enumerate(shown):
+            for c, v in enumerate(row):
+                text = "" if v is None else str(v)
+                table.setItem(r, c, QTableWidgetItem(text))
+        if len(rows) > cap:
+            self._log(self.bin_log, f"（预览仅显示前 {cap} 行，导出时包含全部 {len(rows)} 行）")
+
+    def _set_all_tables(self, checked: bool) -> None:
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        for i in range(self.table_list.count()):
+            self.table_list.item(i).setCheckState(state)
+
+    def _filter_tables(self, text: str) -> None:
+        for i in range(self.table_list.count()):
+            item = self.table_list.item(i)
+            item.setHidden(text.lower() not in item.text().lower())
+
+    # ---------------- 设置 ----------------
+    def _open_settings(self) -> None:
+        dlg = SettingsDialog(self.config, self)
+        if dlg.exec():
+            self.config = dlg.result_config()
+            from config.schema import save_config
+            save_config(self.config, self.config_path)
+            self.bin_include_code.setChecked(bool(self.config["app"].get("include_query_code", True)))
+            QMessageBox.information(self, "设置", "配置已保存到 config.json。")
+
+    # ---------------- 分Bin查询 ----------------
+    def _on_bin_query(self) -> None:
+        codes = [ln.strip() for ln in self.bin_codes.toPlainText().splitlines() if ln.strip()]
+        if not codes:
+            QMessageBox.warning(self, "提示", "请先输入至少一个 SN 码。")
+            return
+        self._start_bin_worker(codes)
+
+    def _start_bin_worker(self, codes: list[str]) -> None:
+        include_code = self.bin_include_code.isChecked()
+        conn = self.config["connection"]
+        timeout = int(self.config["app"].get("query_timeout", 600))
+        self.bin_query_btn.setEnabled(False)
+        self.bin_export_btn.setEnabled(False)
+        self.bin_progress.setVisible(True)
+        self.bin_progress.setRange(0, len(codes))
+        self._log(self.bin_log, f"开始分Bin查询，共 {len(codes)} 个码……")
+
+        self._worker = Worker(make_bin_task(conn, timeout, self.registry, codes, include_code))
+        self._worker.progress.connect(self._on_bin_progress)
+        self._worker.finished_ok.connect(self._on_bin_done)
+        self._worker.failed.connect(self._on_bin_failed)
+        self._worker.start()
+
+    def _on_bin_progress(self, cur: int, total: int, msg: str) -> None:
+        self.bin_progress.setValue(cur)
+        self.bin_progress.setFormat(f"{msg}  {cur}/{total}")
+
+    def _on_bin_done(self, result: dict) -> None:
+        self.bin_query_btn.setEnabled(True)
+        self.bin_progress.setVisible(False)
+        self._bin_result = result
+        self._fill_table(self.bin_table, result["headers"], result["rows"])
+        self._log(self.bin_log, f"查询完成：成功 {len(result['rows']) - len(result['errors'])} 行，"
+                                f"失败 {len(result['errors'])} 行。")
+        for err in result["errors"]:
+            self._log(self.bin_log, f"  ✗ {err['code']}: {err['error']}")
+        self.bin_export_btn.setEnabled(True)
+
+    def _on_bin_failed(self, msg: str) -> None:
+        self.bin_query_btn.setEnabled(True)
+        self.bin_progress.setVisible(False)
+        self._log(self.bin_log, f"查询出错：{msg}")
+        QMessageBox.critical(self, "查询失败", msg)
+
+    def _on_bin_export(self) -> None:
+        if not self._bin_result:
+            return
+        fmt = self.bin_format.currentText()
+        headers = self._bin_result["headers"]
+        rows = self._bin_result["rows"]
+        if fmt == "xlsx":
+            path = self.output_dir / f"分Bin信息_{_ts()}.xlsx"
+            exporter.save_xlsx(path, [("分Bin信息", headers, rows)])
+        else:
+            path = self.output_dir / f"分Bin信息_{_ts()}.csv"
+            exporter.save_csv(path, headers, rows)
+        self._log(self.bin_log, f"已导出：{path}")
+        QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
+
+    # ---------------- 时间范围查询 ----------------
+    def _selected_tables(self) -> list[str]:
+        names = []
+        for i in range(self.table_list.count()):
+            item = self.table_list.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                names.append(item.text())
+        return names
+
+    def _on_time_query(self) -> None:
+        tables = self._selected_tables()
+        if not tables:
+            QMessageBox.warning(self, "提示", "请先勾选要查询的数据表。")
+            return
+        start = self.time_start.dateTime().toPython()
+        end = self.time_end.dateTime().toPython()
+        if start >= end:
+            QMessageBox.warning(self, "提示", "开始时间必须早于结束时间。")
+            return
+        sn_filter = self.sn_filter.text().strip() or None
+        include_all = self.time_include_all.isChecked()
+        max_rows = int(self.config["app"].get("max_rows", 200000))
+        conn = self.config["connection"]
+        timeout = int(self.config["app"].get("query_timeout", 600))
+
+        self.time_query_btn.setEnabled(False)
+        self.time_export_btn.setEnabled(False)
+        self.time_progress.setVisible(True)
+        self.time_progress.setRange(0, len(tables))
+        self._log(self.time_log, f"开始时间范围查询：{len(tables)} 张表……")
+
+        self._worker = Worker(make_time_task(
+            conn, timeout, self.registry, tables, start, end, sn_filter,
+            include_all, max_rows))
+        self._worker.progress.connect(self._on_time_progress)
+        self._worker.finished_ok.connect(self._on_time_done)
+        self._worker.failed.connect(self._on_time_failed)
+        self._worker.start()
+
+    def _on_time_progress(self, cur: int, total: int, msg: str) -> None:
+        self.time_progress.setValue(cur)
+        self.time_progress.setFormat(f"{msg}  {cur}/{total}")
+
+    def _on_time_done(self, result: dict) -> None:
+        self.time_query_btn.setEnabled(True)
+        self.time_progress.setVisible(False)
+        self._time_result = result
+        self.preview_combo.blockSignals(True)
+        self.preview_combo.clear()
+        for t in result["tables"]:
+            suffix = "（已截断到上限）" if t.get("truncated") else ""
+            self.preview_combo.addItem(f"{t['name']} — {len(t['rows'])} 行{suffix}", t["name"])
+        self.preview_combo.blockSignals(False)
+
+        for t in result["tables"]:
+            msg = f"  ✓ {t['name']}: {len(t['rows'])} 行"
+            if t.get("truncated"):
+                msg += "（超过行数上限，已截断）"
+            self._log(self.time_log, msg)
+        for err in result["errors"]:
+            self._log(self.time_log, f"  ✗ {err['table']}: {err['error']}")
+        self._log(self.time_log, "查询完成。")
+        self.time_export_btn.setEnabled(bool(result["tables"]))
+        self._on_preview_changed()
+
+    def _on_time_failed(self, msg: str) -> None:
+        self.time_query_btn.setEnabled(True)
+        self.time_progress.setVisible(False)
+        self._log(self.time_log, f"查询出错：{msg}")
+        QMessageBox.critical(self, "查询失败", msg)
+
+    def _on_preview_changed(self) -> None:
+        if not self._time_result:
+            return
+        name = self.preview_combo.currentData()
+        if not name:
+            return
+        for t in self._time_result["tables"]:
+            if t["name"] == name:
+                self._fill_time_table(t["headers"], t["rows"])
+                break
+
+    def _fill_time_table(self, headers: list[str], rows: list[list]) -> None:
+        self.time_table.clear()
+        self.time_table.setColumnCount(len(headers))
+        self.time_table.setHorizontalHeaderLabels([str(h) for h in headers])
+        shown = rows[:PREVIEW_ROW_CAP]
+        self.time_table.setRowCount(len(shown))
+        for r, row in enumerate(shown):
+            for c, v in enumerate(row):
+                text = "" if v is None else str(v)
+                self.time_table.setItem(r, c, QTableWidgetItem(text))
+
+    def _on_time_export(self) -> None:
+        if not self._time_result:
+            return
+        tables = self._time_result["tables"]
+        fmt = self.time_format.currentText()
+        if fmt == "xlsx":
+            path = self.output_dir / f"时间范围查询_{_ts()}.xlsx"
+            sheets = [(t["name"], t["headers"], t["rows"]) for t in tables]
+            exporter.save_xlsx(path, sheets)
+        else:
+            folder = self.output_dir / f"时间范围查询_{_ts()}"
+            folder.mkdir(parents=True, exist_ok=True)
+            for t in tables:
+                p = folder / f"{exporter.safe_filename(t['name'])}.csv"
+                exporter.save_csv(p, t["headers"], t["rows"])
+            path = folder
+        self._log(self.time_log, f"已导出：{path}")
+        QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.requestInterruption()
+            self._worker.wait(3000)
+        super().closeEvent(event)

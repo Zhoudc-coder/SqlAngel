@@ -1,0 +1,70 @@
+# -*- coding: utf-8 -*-
+"""后台线程：把耗时的数据库查询放到 QThread，避免卡住界面。"""
+from __future__ import annotations
+
+from PySide6.QtCore import QThread, Signal
+
+from core.bin_query import run_bin_query
+from core.time_query import run_time_query
+from db.connection import DbClient
+
+
+class Worker(QThread):
+    """通用后台任务线程。
+
+    fn 需接受关键字参数 progress(current, total, message)。
+    """
+    progress = Signal(int, int, str)
+    finished_ok = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn, *args, **kwargs):
+        super().__init__()
+        self._fn = fn
+        self._args = args
+        self._kwargs = kwargs
+
+    def run(self) -> None:  # noqa: D401
+        try:
+            kwargs = dict(self._kwargs)
+            kwargs.setdefault("progress", self._emit_progress)
+            result = self._fn(*self._args, **kwargs)
+            self.finished_ok.emit(result)
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
+
+    def _emit_progress(self, cur: int, total: int, msg: str) -> None:
+        self.progress.emit(cur, total, msg)
+
+
+def make_bin_task(conn_cfg: dict, query_timeout: int, registry, codes: list[str],
+                  include_query_code: bool):
+    def task(progress=None):
+        client = DbClient(conn_cfg, query_timeout)
+        client.connect()
+        try:
+            return run_bin_query(client, registry, codes, include_query_code, progress=progress)
+        finally:
+            client.close()
+    return task
+
+
+def make_time_task(conn_cfg: dict, query_timeout: int, registry, table_names: list[str],
+                   start, end, sn_filter: str | None, include_all: bool,
+                   max_rows: int):
+    def task(progress=None):
+        client = DbClient(conn_cfg, query_timeout)
+        client.connect()
+        try:
+            return run_time_query(client, registry, table_names, start, end, sn_filter,
+                                  include_all, max_rows, progress=progress)
+        finally:
+            client.close()
+    return task
+
+
+def make_test_task(conn_cfg: dict):
+    def task(progress=None):
+        client = DbClient(conn_cfg, 30)
+        return client.test()
+    return task

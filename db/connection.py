@@ -1,0 +1,159 @@
+# -*- coding: utf-8 -*-
+"""SQL Server 连接层（基于 pyodbc，懒加载）。
+
+pyodbc 在 import 本模块时不做顶层导入，而是在真正连接时导入，
+这样即使机器上没装 pyodbc，程序也能启动并在连接时报出友好错误。
+"""
+from __future__ import annotations
+
+from typing import Any
+
+
+class DbError(Exception):
+    """数据库错误（连接失败、驱动缺失、SQL 失败等）。"""
+
+
+def quote_ident(name: str) -> str:
+    """把字段名/表名包成 SQL Server 的方括号标识符，转义内部右括号。"""
+    return "[" + str(name).replace("]", "]]") + "]"
+
+
+def build_connection_string(conn: dict) -> str:
+    parts = []
+    driver = (conn.get("driver") or "").strip()
+    if driver:
+        parts.append(f"DRIVER={{{driver}}}")
+    server = (conn.get("server") or "").strip()
+    port = conn.get("port")
+    if server:
+        if port:
+            parts.append(f"SERVER={server},{port}")
+        else:
+            parts.append(f"SERVER={server}")
+    database = (conn.get("database") or "").strip()
+    if database:
+        parts.append(f"DATABASE={database}")
+    if conn.get("trusted_connection"):
+        parts.append("Trusted_Connection=yes")
+    else:
+        parts.append(f"UID={conn.get('username', '') or ''}")
+        parts.append(f"PWD={conn.get('password', '') or ''}")
+    if conn.get("trust_server_certificate"):
+        parts.append("TrustServerCertificate=yes")
+    parts.append(f"Encrypt={'yes' if conn.get('encrypt') else 'no'}")
+    return ";".join(parts)
+
+
+def _import_pyodbc():
+    try:
+        import pyodbc  # noqa: PLC0415 - 懒加载
+    except ImportError as exc:
+        raise DbError(
+            "未安装 pyodbc，无法连接数据库。\n"
+            "请执行：pip install pyodbc\n"
+            "并确认服务器已安装“ODBC Driver 17/18 for SQL Server”。"
+        ) from exc
+    return pyodbc
+
+
+class DbClient:
+    """轻量 SQL Server 客户端，返回 dict 形式的行。"""
+
+    def __init__(self, conn_cfg: dict, query_timeout: int = 600):
+        self._conn_cfg = conn_cfg
+        self._query_timeout = query_timeout
+        self._conn = None
+        self._pyodbc = None
+
+    def connect(self) -> None:
+        pyodbc = _import_pyodbc()
+        conn_str = build_connection_string(self._conn_cfg)
+        timeout = int(self._conn_cfg.get("connect_timeout", 15) or 15)
+        try:
+            self._conn = pyodbc.connect(conn_str, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 - 需给用户友好中文提示
+            self._conn = None
+            raise DbError(f"连接失败：{exc}") from exc
+        self._pyodbc = pyodbc
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._conn = None
+
+    @property
+    def connection(self):
+        if self._conn is None:
+            self.connect()
+        return self._conn
+
+    def test(self) -> tuple[bool, str]:
+        """测试连接，返回 (是否成功, 提示信息)。"""
+        try:
+            self.connect()
+            self.execute("SELECT 1 AS ok")
+            return True, "连接成功"
+        except DbError as exc:
+            return False, str(exc)
+        finally:
+            self.close()
+
+    def execute(self, sql: str, params: list | tuple | None = None) -> list[dict[str, Any]]:
+        """执行 SQL 并返回 dict 行列表。"""
+        conn = self.connection
+        cursor = conn.cursor()
+        try:
+            if params:
+                cursor.execute(sql, list(params))
+            else:
+                cursor.execute(sql)
+        except Exception as exc:  # noqa: BLE001
+            cursor.close()
+            raise DbError(f"SQL 执行失败：{exc}\n语句：{sql}") from exc
+
+        if cursor.description is None:
+            cursor.close()
+            return []
+
+        cols = [d[0] for d in cursor.description]
+        rows = []
+        while True:
+            batch = cursor.fetchmany(10000)
+            if not batch:
+                break
+            for raw in batch:
+                rows.append({cols[i]: raw[i] for i in range(len(cols))})
+        cursor.close()
+        return rows
+
+    # ---- 分Bin / 时间查询专用 ----
+
+    def fetch_latest_by_sn(self, table: str, sn_field: str, sn_value: str,
+                           fields: list[str]) -> dict[str, Any] | None:
+        """按 SN 点查单表，取 TestTime 最新的一条。"""
+        cols = ", ".join(quote_ident(f) for f in fields)
+        sql = (
+            f"SELECT TOP (1) {cols} FROM {quote_ident(table)} "
+            f"WHERE {quote_ident(sn_field)} = ? "
+            f"ORDER BY {quote_ident('TestTime')} DESC"
+        )
+        rows = self.execute(sql, [sn_value])
+        return rows[0] if rows else None
+
+    def fetch_by_time(self, table: str, fields: list[str], start, end,
+                      sn_filter: str | None, limit: int) -> list[dict[str, Any]]:
+        """按 TestTime 范围查询，可选 SN 模糊过滤，限制行数。"""
+        cols = ", ".join(quote_ident(f) for f in fields)
+        sql = (
+            f"SELECT TOP ({int(limit)}) {cols} FROM {quote_ident(table)} "
+            f"WHERE {quote_ident('TestTime')} >= ? AND {quote_ident('TestTime')} <= ?"
+        )
+        params: list[Any] = [start, end]
+        if sn_filter:
+            sql += f" AND {quote_ident('SN')} LIKE ?"
+            params.append(sn_filter)
+        sql += f" ORDER BY {quote_ident('TestTime')}"
+        return self.execute(sql, params)
