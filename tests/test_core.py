@@ -24,6 +24,7 @@ from config.schema import load_config, save_config  # noqa: E402
 from core.bin_query import detect_code_type, run_bin_query  # noqa: E402
 from core.convert import format_cell, datetime_to_serial, serial_to_datetime  # noqa: E402
 from core.time_query import drop_empty_columns, run_time_query  # noqa: E402
+from core.import_sn import detect_sn_column, extract_sns  # noqa: E402
 from core import exporter  # noqa: E402
 from core.registry import get_registry  # noqa: E402
 
@@ -237,6 +238,48 @@ class TestExcludeTestData(unittest.TestCase):
                 self.assertNotIn("TestData", reg.useful_fields(t, include_all=True))
                 checked += 1
         self.assertGreater(checked, 0)
+
+
+class TestSnImport(unittest.TestCase):
+    def setUp(self):
+        self.aliases = {
+            "Bracket_SN": ["Bracket_SN", "bracket sn", "Bracket", "支架SN"],
+            "CS_SN": ["CS_SN", "cs sn", "CS中支撑_Sn", "CS"],
+        }
+
+    def test_detect_bracket(self):
+        idx, kind, header = detect_sn_column(["SN", "bracket sn", "CS_SN"], self.aliases)
+        self.assertEqual(idx, 1)
+        self.assertEqual(kind, "Bracket_SN")
+
+    def test_detect_cs(self):
+        idx, kind, header = detect_sn_column(["SN", "CS中支撑_Sn", "x"], self.aliases)
+        self.assertEqual(idx, 1)
+        self.assertEqual(kind, "CS_SN")
+
+    def test_detect_case_insensitive(self):
+        idx, kind, header = detect_sn_column(["BRACKET", "xx"], self.aliases)
+        self.assertEqual(idx, 0)
+        self.assertEqual(kind, "Bracket_SN")
+
+    def test_detect_none(self):
+        self.assertIsNone(detect_sn_column(["SN", "Other"], self.aliases))
+
+    def test_extract_fallback_first_col(self):
+        headers = ["SN", "other"]
+        rows = [["A", 1], ["", 2], ["B", 3], ["A", 4]]
+        sns, col, fallback = extract_sns(headers, rows, self.aliases)
+        self.assertEqual(sns, ["A", "B"])
+        self.assertTrue(fallback)
+        self.assertIsNone(col)
+
+    def test_extract_detected_col(self):
+        headers = ["其他", "CS_SN"]
+        rows = [["x", "HYP01"], ["y", ""], ["z", "HYP02"], ["w", "HYP01"]]
+        sns, col, fallback = extract_sns(headers, rows, self.aliases)
+        self.assertEqual(sns, ["HYP01", "HYP02"])
+        self.assertFalse(fallback)
+        self.assertEqual(col, "CS_SN")
 
 
 class TestTimeQueryFilter(unittest.TestCase):

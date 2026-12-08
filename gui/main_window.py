@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import exporter
+from core.import_sn import extract_sns, read_table_file
 from core.registry import Registry
 from .settings_dialog import SettingsDialog
 from .workers import Worker, make_bin_task, make_time_task
@@ -261,6 +262,9 @@ class MainWindow(QMainWindow):
         self.bin_format.addItems(["xlsx", "csv"])
         self.bin_include_code = QCheckBox("首列加“查询码”")
         self.bin_include_code.setChecked(bool(self.config["app"].get("include_query_code", True)))
+        self.bin_import_btn = QPushButton("导入查找")
+        self.bin_import_btn.setObjectName("secondary")
+        self.bin_import_btn.clicked.connect(self._on_bin_import)
         self.bin_query_btn = QPushButton("开始查询")
         self.bin_query_btn.setObjectName("primary")
         self.bin_query_btn.clicked.connect(self._on_bin_query)
@@ -272,6 +276,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.bin_format)
         row.addWidget(self.bin_include_code)
         row.addStretch(1)
+        row.addWidget(self.bin_import_btn)
         row.addWidget(self.bin_query_btn)
         row.addWidget(self.bin_export_btn)
         c2.addLayout(row)
@@ -338,6 +343,29 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "设置", "配置已保存到 config.json。")
 
     # ---------------- 分Bin查询 ----------------
+    def _on_bin_import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入查找文件", str(self.output_dir), "表格文件 (*.xlsx *.csv)")
+        if not path:
+            return
+        try:
+            headers, rows = read_table_file(path)
+            sn_aliases = self.config["app"].get("sn_aliases", {})
+            sns, col_name, fallback = extract_sns(headers, rows, sn_aliases)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "导入失败", str(exc))
+            return
+        if not sns:
+            QMessageBox.warning(self, "导入结果", "文件中没有找到可用的 SN 数据。")
+            return
+        self.bin_codes.setPlainText("\n".join(sns))
+        if fallback:
+            msg = f"已导入 {len(sns)} 个 SN。未识别到 Bracket_SN/CS_SN 列，已使用第一列。"
+        else:
+            msg = f"已导入 {len(sns)} 个 SN。识别到列：{col_name}"
+        self._log(self.bin_log, msg)
+        QMessageBox.information(self, "导入完成", msg)
+
     def _on_bin_query(self) -> None:
         codes = [ln.strip() for ln in self.bin_codes.toPlainText().splitlines() if ln.strip()]
         if not codes:

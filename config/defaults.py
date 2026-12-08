@@ -17,6 +17,7 @@
   app.query_timeout              查询超时（秒）
   app.include_query_code         分Bin汇总是否在最前面加“查询码”列（记录原始输入码）
   app.time_query_include_all     时间范围查询是否导出全部字段（否则只导出有用字段）
+  app.sn_aliases                 分Bin“导入查找”时识别 SN 列的别名表（可自行增删）
 """
 from __future__ import annotations
 
@@ -43,6 +44,12 @@ def build_default_config() -> dict:
             "include_query_code": True,
             "time_query_include_all": False,
             "date_epoch": "1900-01-01",
+            "sn_aliases": {
+                "Bracket_SN": ["Bracket_SN", "bracket sn", "Bracket SN", "Bracket",
+                               "bracket", "支架SN", "支架序列号"],
+                "CS_SN": ["CS_SN", "cs sn", "CS SN", "CS中支撑_Sn", "CS_Sn", "CS",
+                          "cs", "CS序列号"],
+            },
         },
     }
 
