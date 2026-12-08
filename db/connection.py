@@ -18,7 +18,7 @@ def quote_ident(name: str) -> str:
     return "[" + str(name).replace("]", "]]") + "]"
 
 
-def build_connection_string(conn: dict) -> str:
+def build_connection_string(conn: dict, mask_password: bool = False) -> str:
     parts = []
     driver = (conn.get("driver") or "").strip()
     if driver:
@@ -37,11 +37,25 @@ def build_connection_string(conn: dict) -> str:
         parts.append("Trusted_Connection=yes")
     else:
         parts.append(f"UID={conn.get('username', '') or ''}")
-        parts.append(f"PWD={conn.get('password', '') or ''}")
-    if conn.get("trust_server_certificate"):
-        parts.append("TrustServerCertificate=yes")
-    parts.append(f"Encrypt={'yes' if conn.get('encrypt') else 'no'}")
+        pwd = conn.get("password", "") or ""
+        parts.append(f"PWD={'***' if (mask_password and pwd) else pwd}")
+    # 旧版 "SQL Server" 驱动不支持 Encrypt / TrustServerCertificate 关键字，需跳过，
+    # 否则会报 “无效的连接字符串属性”。
+    legacy_driver = driver.strip().lower() == "sql server"
+    if not legacy_driver:
+        if conn.get("trust_server_certificate"):
+            parts.append("TrustServerCertificate=yes")
+        parts.append(f"Encrypt={'yes' if conn.get('encrypt') else 'no'}")
     return ";".join(parts)
+
+
+def list_odbc_drivers() -> list[str]:
+    """返回本机已安装的 ODBC 驱动名列表（供设置对话框检测）。"""
+    pyodbc = _import_pyodbc()
+    try:
+        return [d for d in pyodbc.drivers() if d]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _import_pyodbc():
@@ -73,7 +87,11 @@ class DbClient:
             self._conn = pyodbc.connect(conn_str, timeout=timeout)
         except Exception as exc:  # noqa: BLE001 - 需给用户友好中文提示
             self._conn = None
-            raise DbError(f"连接失败：{exc}") from exc
+            masked = build_connection_string(self._conn_cfg, mask_password=True)
+            raise DbError(
+                f"连接失败：{exc}\n"
+                f"连接串（密码已隐藏）：{masked}"
+            ) from exc
         self._pyodbc = pyodbc
 
     def close(self) -> None:

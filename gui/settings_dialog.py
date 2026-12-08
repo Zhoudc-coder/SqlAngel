@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
-    QVBoxLayout,
+    QVBoxLayout, QWidget,
 )
 
 from config.defaults import COMMON_DRIVERS
@@ -70,7 +70,17 @@ class SettingsDialog(QDialog):
         self.encrypt = QCheckBox("加密连接")
         self.trust_cert = QCheckBox("信任服务器证书")
 
-        form.addRow("ODBC 驱动", self.driver)
+        driver_box = QWidget()
+        driver_lay = QHBoxLayout(driver_box)
+        driver_lay.setContentsMargins(0, 0, 0, 0)
+        driver_lay.setSpacing(8)
+        driver_lay.addWidget(self.driver, 1)
+        self.detect_btn = QPushButton("检测本机驱动")
+        self.detect_btn.setObjectName("ghost")
+        self.detect_btn.clicked.connect(self._on_detect_drivers)
+        driver_lay.addWidget(self.detect_btn)
+
+        form.addRow("ODBC 驱动", driver_box)
         form.addRow("服务器 IP", self.server)
         form.addRow("端口", self.port)
         form.addRow("数据库名", self.database)
@@ -157,16 +167,48 @@ class SettingsDialog(QDialog):
         self._worker.failed.connect(self._on_test_failed)
         self._worker.start()
 
+    def _on_detect_drivers(self) -> None:
+        from db.connection import DbError, list_odbc_drivers
+        try:
+            drivers = list_odbc_drivers()
+        except DbError as exc:
+            QMessageBox.warning(self, "检测失败", str(exc))
+            return
+        if not drivers:
+            QMessageBox.warning(
+                self, "检测结果",
+                "未检测到任何 ODBC 驱动。\n请在目标电脑安装“ODBC Driver 17/18 for SQL Server”。")
+            return
+        current = self.driver.currentText().strip()
+        self.driver.clear()
+        self.driver.addItems(drivers)
+        if current and current in drivers:
+            self.driver.setCurrentText(current)
+        else:
+            for pref in ("ODBC Driver 18", "ODBC Driver 17", "ODBC Driver 13"):
+                match = next((d for d in drivers if d.startswith(pref)), None)
+                if match:
+                    self.driver.setCurrentText(match)
+                    break
+        QMessageBox.information(
+            self, "检测完成", f"检测到 {len(drivers)} 个驱动：\n" + "\n".join(drivers))
+
     def _on_test_done(self, result) -> None:
         self.test_btn.setEnabled(True)
         ok, msg = result
-        self.test_label.setText(msg)
-        self.test_label.setStyleSheet("color: #1FA96E;" if ok else "color: #E15B64;")
+        if ok:
+            self.test_label.setText("连接成功")
+            self.test_label.setStyleSheet("color: #1FA96E;")
+        else:
+            self.test_label.setText("连接失败")
+            self.test_label.setStyleSheet("color: #E15B64;")
+            QMessageBox.critical(self, "连接失败", msg)
 
     def _on_test_failed(self, msg: str) -> None:
         self.test_btn.setEnabled(True)
-        self.test_label.setText(msg)
+        self.test_label.setText("连接失败")
         self.test_label.setStyleSheet("color: #E15B64;")
+        QMessageBox.critical(self, "连接失败", msg)
 
     def result_config(self) -> dict:
         return getattr(self, "_result_config", self._cfg)
