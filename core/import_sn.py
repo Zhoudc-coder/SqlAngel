@@ -29,8 +29,47 @@ def detect_sn_column(headers, sn_aliases=None) -> tuple[int, str, str] | None:
     return None
 
 
-def read_table_file(path) -> tuple[list[str], list[list]]:
-    """读取 xlsx / csv 文件，返回 (headers, rows)。"""
+def _looks_like_code(s: str) -> bool:
+    """判断字符串是否像一类码（9位 D/7 结尾，或 48 位）。"""
+    n = len(s)
+    if n == 48:
+        return True
+    if n == 9:
+        return s[-1].upper() in ("D", "7")
+    return False
+
+
+def _detect_has_header(first_row, sn_aliases) -> bool:
+    """判断首行是否为表头。
+
+    规则：
+      1) 任一元格匹配 SN 别名（Bracket_SN/CS_SN/SN48）→ 表头；
+      2) 第一个非空单元格“像码”→ 数据（无表头）；
+      3) 其他情况 → 默认视为表头（保持原有行为）。
+    """
+    cells = [str(c).strip() if c is not None else "" for c in (first_row or [])]
+    nonempty = [c for c in cells if c]
+
+    alias_set: set[str] = set()
+    if sn_aliases:
+        for aliases in sn_aliases.values():
+            for a in (aliases or []):
+                alias_set.add(str(a).strip().lower())
+    if alias_set and any(c.lower() in alias_set for c in nonempty):
+        return True
+
+    if nonempty and _looks_like_code(nonempty[0]):
+        return False
+
+    return True
+
+
+def read_table_file(path, sn_aliases=None) -> tuple[list[str], list[list]]:
+    """读取 xlsx / csv 文件，返回 (headers, rows)。
+
+    自动判断首行是否为表头：若是表头则跳过首行；若首行本身是码（无表头），
+    则保留首行，并生成占位表头（“列1”“列2”…），避免漏掉第一条数据。
+    """
     p = Path(path)
     suffix = p.suffix.lower()
     if suffix == ".csv":
@@ -48,8 +87,16 @@ def read_table_file(path) -> tuple[list[str], list[list]]:
     if not all_rows:
         raise ValueError("文件为空")
 
-    headers = [str(h).strip() if h is not None else "" for h in all_rows[0]]
-    rows = all_rows[1:]
+    has_header = _detect_has_header(all_rows[0], sn_aliases)
+
+    if has_header:
+        headers = [str(h).strip() if h is not None else "" for h in all_rows[0]]
+        rows = all_rows[1:]
+    else:
+        ncols = max(len(r) for r in all_rows)
+        headers = [f"列{i + 1}" for i in range(ncols)]
+        rows = all_rows
+
     return headers, rows
 
 

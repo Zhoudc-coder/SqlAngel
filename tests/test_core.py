@@ -24,10 +24,11 @@ from config.schema import load_config, save_config  # noqa: E402
 from core.bin_query import detect_code_type, run_bin_query  # noqa: E402
 from core.convert import format_cell, datetime_to_serial, serial_to_datetime  # noqa: E402
 from core.time_query import drop_empty_columns, run_time_query  # noqa: E402
-from core.import_sn import detect_sn_column, extract_sns  # noqa: E402
+from core.import_sn import detect_sn_column, extract_sns, read_table_file  # noqa: E402
 from core.multi_code import (  # noqa: E402
     detect_code_type_by_value, detect_code_type_by_header, run_multi_code,
 )
+from core.custom_query import detect_input_column, run_custom_query  # noqa: E402
 from core import exporter  # noqa: E402
 from core.registry import get_registry  # noqa: E402
 
@@ -366,6 +367,83 @@ class TestTimeQueryFilter(unittest.TestCase):
                        dt.datetime(2026, 12, 7, 13, 0, 0), None)
         self.assertIsInstance(recorded["start"], dt.datetime)
         self.assertIsInstance(recorded["end"], dt.datetime)
+
+
+class TestReadTableFile(unittest.TestCase):
+    def _write_csv(self, rows):
+        import csv as csv_mod
+        import os
+        import tempfile
+        p = os.path.join(tempfile.mkdtemp(), "t.csv")
+        with open(p, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv_mod.writer(f)
+            for r in rows:
+                w.writerow(r)
+        return p
+
+    def test_no_header_keeps_first_row(self):
+        aliases = {"Bracket_SN": ["Bracket_SN"], "CS_SN": ["CS_SN"], "SN48": ["明码"]}
+        p = self._write_csv([["ABC00001D"], ["ABC000017"], ["ABC00002D"]])
+        headers, rows = read_table_file(p, aliases)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0], ["ABC00001D"])  # 第一行不被跳过
+
+    def test_with_header_skips_first_row(self):
+        aliases = {"Bracket_SN": ["Bracket_SN"], "CS_SN": ["CS_SN"], "SN48": ["明码"]}
+        p = self._write_csv([["Bracket_SN"], ["ABC00001D"], ["ABC00002D"]])
+        headers, rows = read_table_file(p, aliases)
+        self.assertEqual(headers, ["Bracket_SN"])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0], ["ABC00001D"])
+
+    def test_header_ming_code(self):
+        aliases = {"SN48": ["明码"]}
+        p = self._write_csv([["明码"], ["M" * 48]])
+        headers, rows = read_table_file(p, aliases)
+        self.assertEqual(headers, ["明码"])
+        self.assertEqual(len(rows), 1)
+
+
+class TestCustomQuery(unittest.TestCase):
+    def test_detect_input_column(self):
+        fields = ["SN", "CS中支撑_Sn", "明码"]
+        self.assertEqual(detect_input_column(["序号", "SN"], fields), (1, "SN"))
+        self.assertEqual(detect_input_column(["明码"], fields), (0, "明码"))
+        self.assertEqual(detect_input_column(["其他"], fields), (0, None))
+
+    def _client(self):
+        class Client:
+            def __init__(self):
+                self.rows = [
+                    {"SN": "A", "值": 1, "TestTime": "2026-01-01 10:00:00"},
+                    {"SN": "A", "值": 2, "TestTime": "2026-01-02 10:00:00"},
+                    {"SN": "B", "值": 3, "TestTime": "2026-01-03 10:00:00"},
+                ]
+
+            def fetch_latest_by_sn(self, table, field, value, fields):
+                matches = [r for r in self.rows if str(r.get(field, "")) == str(value)]
+                if not matches:
+                    return None
+                latest = max(matches, key=lambda r: r.get("TestTime", ""))
+                return {f: latest.get(f, "") for f in fields}
+
+            def fetch_all_by_field(self, table, field, value, fields):
+                matches = [r for r in self.rows if str(r.get(field, "")) == str(value)]
+                return [{f: r.get(f, "") for f in fields} for r in matches]
+        return Client()
+
+    def test_keep_latest(self):
+        res = run_custom_query(self._client(), "T", "SN", ["值"], ["A", "B"], keep_latest=True)
+        self.assertEqual(res["headers"], ["SN", "值"])
+        self.assertEqual(res["rows"], [["A", 2], ["B", 3]])
+
+    def test_all(self):
+        res = run_custom_query(self._client(), "T", "SN", ["值"], ["A", "B"], keep_latest=False)
+        self.assertEqual(res["rows"], [["A", 1], ["A", 2], ["B", 3]])
+
+    def test_not_found(self):
+        res = run_custom_query(self._client(), "T", "SN", ["值"], ["C"], keep_latest=True)
+        self.assertEqual(res["rows"], [["C", ""]])
 
 
 if __name__ == "__main__":

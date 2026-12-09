@@ -168,6 +168,13 @@ class DbClient:
         rows = self.execute(sql, [sn_value])
         return rows[0] if rows else None
 
+    def fetch_all_by_field(self, table: str, field: str, value: str,
+                           fields: list[str]) -> list[dict[str, Any]]:
+        """按某字段精确匹配，返回全部匹配行（用于自定义查询的“全部返回”模式）。"""
+        cols = ", ".join(quote_ident(f) for f in fields)
+        sql = f"SELECT {cols} FROM {quote_ident(table)} WHERE {quote_ident(field)} = ?"
+        return self.execute(sql, [value])
+
     def fetch_by_time(self, table: str, fields: list[str], start, end,
                       sn_filter: str | None, limit: int,
                       on_rows: Any = None) -> list[dict[str, Any]]:

@@ -7,6 +7,7 @@ from PySide6.QtCore import QThread, Signal
 from core.bin_query import run_bin_query
 from core.time_query import run_time_query
 from core.multi_code import run_multi_code
+from core.custom_query import run_custom_query
 from db.connection import DbClient
 
 
@@ -80,6 +81,20 @@ def make_multi_code_task(conn_cfg: dict, query_timeout: int, codes: list[str],
         client.connect()
         try:
             return run_multi_code(client, codes, forced_type, progress=progress)
+        finally:
+            client.close()
+    return task
+
+
+def make_custom_query_task(conn_cfg: dict, query_timeout: int, table: str,
+                           lookup_field: str, output_fields: list[str],
+                           codes: list[str], keep_latest: bool):
+    def task(progress=None):
+        client = DbClient(conn_cfg, query_timeout)
+        client.connect()
+        try:
+            return run_custom_query(client, table, lookup_field, output_fields,
+                                    codes, keep_latest, progress=progress)
         finally:
             client.close()
     return task

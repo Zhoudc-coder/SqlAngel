@@ -17,9 +17,13 @@ from PySide6.QtWidgets import (
 from core import exporter
 from core.import_sn import extract_sns, read_table_file
 from core.multi_code import detect_code_type_by_header
+from core.custom_query import detect_input_column
 from core.registry import Registry
 from .settings_dialog import SettingsDialog
-from .workers import Worker, make_bin_task, make_multi_code_task, make_time_task
+from .workers import (
+    Worker, make_bin_task, make_custom_query_task, make_multi_code_task,
+    make_time_task,
+)
 
 PREVIEW_ROW_CAP = 1000
 
@@ -42,6 +46,8 @@ class MainWindow(QMainWindow):
         self._time_result: dict | None = None
         self._multi_result: dict | None = None
         self._multi_forced_type: str | None = None
+        self._custom_result: dict | None = None
+        self._custom_detected_field: str | None = None
 
         self.setWindowTitle("数据直连查询程序")
         self.resize(1200, 800)
@@ -65,6 +71,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._build_time_tab(), "时间范围查询")
         self.tabs.addTab(self._build_bin_tab(), "分Bin信息查询")
         self.tabs.addTab(self._build_multi_tab(), "多码转换")
+        self.tabs.addTab(self._build_custom_tab(), "自定义查询")
         body_lay.addWidget(self.tabs)
         root.addWidget(body, 1)
 
@@ -356,6 +363,95 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.multi_log)
         return w
 
+    # ---------------- 自定义查询页 ----------------
+    def _build_custom_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 10, 4, 4)
+        lay.setSpacing(10)
+
+        lay.addWidget(self._banner(
+            "自定义查询：选择数据表，用表里的某个字段作为查找键，查询该表其他一个或多个字段。"
+            "支持手动输入或导入带标题行的文件。", "teal"))
+
+        # ① 选择数据表 & 输入码
+        card1, c1 = self._card("① 选择数据表 & 输入码", "blue")
+        row1 = QHBoxLayout()
+        row1.setSpacing(10)
+        row1.addWidget(QLabel("数据表:"))
+        self.custom_table_combo = QComboBox()
+        self.custom_table_combo.addItems(self.registry.table_names())
+        row1.addWidget(self.custom_table_combo, 1)
+        c1.addLayout(row1)
+
+        self.custom_codes = QPlainTextEdit()
+        self.custom_codes.setPlaceholderText("每行一个查找码，或点击「导入查找」导入文件")
+        self.custom_codes.setFixedHeight(88)
+        c1.addWidget(self.custom_codes)
+        c1.addWidget(self._hint("导入的文件第一行为标题行，从第二行开始为查找数据"))
+        lay.addWidget(card1)
+
+        # ② 列配置
+        card2, c2 = self._card("② 列配置", "purple")
+        load_row = QHBoxLayout()
+        load_row.setSpacing(10)
+        self.custom_import_btn = QPushButton("导入查找")
+        self.custom_import_btn.setObjectName("secondary")
+        self.custom_import_btn.clicked.connect(self._on_custom_import)
+        self.custom_load_btn = QPushButton("加载列配置")
+        self.custom_load_btn.setObjectName("secondary")
+        self.custom_load_btn.clicked.connect(self._on_custom_load)
+        load_row.addWidget(self.custom_import_btn)
+        load_row.addWidget(self.custom_load_btn)
+        load_row.addStretch(1)
+        c2.addLayout(load_row)
+
+        map_row = QHBoxLayout()
+        map_row.setSpacing(10)
+        map_row.addWidget(QLabel("查找字段:"))
+        self.custom_lookup_combo = QComboBox()
+        map_row.addWidget(self.custom_lookup_combo, 1)
+        c2.addLayout(map_row)
+
+        c2.addWidget(QLabel("查询字段（勾选一个或多个）:"))
+        self.custom_output_list = QListWidget()
+        self.custom_output_list.setMaximumHeight(130)
+        c2.addWidget(self.custom_output_list)
+        lay.addWidget(card2)
+
+        # ③ 查询选项
+        card3, c3 = self._card("③ 查询选项", "orange")
+        row3 = QHBoxLayout()
+        row3.setSpacing(10)
+        self.custom_keep_latest = QCheckBox("有重复数据时，查找结果只保留最新一条")
+        self.custom_keep_latest.setChecked(True)
+        self.custom_query_btn = QPushButton("开始查询")
+        self.custom_query_btn.setObjectName("primary")
+        self.custom_query_btn.clicked.connect(self._on_custom_query)
+        self.custom_export_btn = QPushButton("导出结果")
+        self.custom_export_btn.setObjectName("secondary")
+        self.custom_export_btn.setEnabled(False)
+        self.custom_export_btn.clicked.connect(self._on_custom_export)
+        row3.addWidget(self.custom_keep_latest)
+        row3.addStretch(1)
+        row3.addWidget(self.custom_query_btn)
+        row3.addWidget(self.custom_export_btn)
+        c3.addLayout(row3)
+        lay.addWidget(card3)
+
+        # ④ 查询结果
+        card4, c4 = self._card("④ 查询结果", "green")
+        self.custom_table = QTableWidget()
+        self.custom_table.setAlternatingRowColors(True)
+        self.custom_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        c4.addWidget(self.custom_table)
+        lay.addWidget(card4, 1)
+
+        self.custom_log, self.custom_progress = self._make_log_progress()
+        lay.addWidget(self.custom_progress)
+        lay.addWidget(self.custom_log)
+        return w
+
     # ---------------- 工具 ----------------
     @staticmethod
     def _log(log: QPlainTextEdit, msg: str) -> None:
@@ -412,8 +508,8 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            headers, rows = read_table_file(path)
             sn_aliases = self.config["app"].get("sn_aliases", {})
+            headers, rows = read_table_file(path, sn_aliases)
             sns, col_name, fallback = extract_sns(headers, rows, sn_aliases)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "导入失败", str(exc))
@@ -509,8 +605,8 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            headers, rows = read_table_file(path)
             sn_aliases = self.config["app"].get("sn_aliases", {})
+            headers, rows = read_table_file(path, sn_aliases)
             detected = detect_code_type_by_header(headers, sn_aliases)
             if detected is None:
                 col_idx, forced_type, col_name, fallback = 0, None, None, True
@@ -612,6 +708,155 @@ class MainWindow(QMainWindow):
             path = self._ensure_suffix(path, ".csv")
             exporter.save_csv(path, headers, rows)
         self._log(self.multi_log, f"已导出：{path}")
+        QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
+
+    # ---------------- 自定义查询 ----------------
+    def _custom_fields(self) -> list[str]:
+        table = self.registry.get_table(self.custom_table_combo.currentText())
+        return self.registry.useful_fields(table, True) if table else []
+
+    def _on_custom_import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入查找文件", str(self.output_dir), "表格文件 (*.xlsx *.csv)")
+        if not path:
+            return
+        try:
+            headers, rows = read_table_file(path, self.config["app"].get("sn_aliases", {}))
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "导入失败", str(exc))
+            return
+
+        fields = self._custom_fields()
+        col_idx, detected_field = detect_input_column(headers, fields)
+
+        codes: list[str] = []
+        seen: set[str] = set()
+        for r in rows:
+            if col_idx >= len(r):
+                continue
+            v = r[col_idx]
+            if v is None or str(v).strip() == "":
+                continue
+            s = str(v).strip()
+            if s not in seen:
+                seen.add(s)
+                codes.append(s)
+        if not codes:
+            QMessageBox.warning(self, "导入结果", "文件中没有找到可用的查找数据。")
+            return
+
+        self.custom_codes.blockSignals(True)
+        self.custom_codes.setPlainText("\n".join(codes))
+        self.custom_codes.blockSignals(False)
+        self._custom_detected_field = detected_field
+
+        col_desc = headers[col_idx] if col_idx < len(headers) else f"第{col_idx + 1}列"
+        msg = f"已导入 {len(codes)} 个查找码，使用列：{col_desc}"
+        if detected_field:
+            msg += f"（识别为表字段 {detected_field}）"
+        self._log(self.custom_log, msg)
+        QMessageBox.information(self, "导入完成", msg)
+
+    def _on_custom_load(self) -> None:
+        table_name = self.custom_table_combo.currentText()
+        fields = self._custom_fields()
+        if not fields:
+            QMessageBox.warning(self, "提示", "请先选择数据表。")
+            return
+
+        self.custom_lookup_combo.blockSignals(True)
+        self.custom_lookup_combo.clear()
+        self.custom_lookup_combo.addItems(fields)
+        self.custom_lookup_combo.blockSignals(False)
+
+        self.custom_output_list.clear()
+        for f in fields:
+            item = QListWidgetItem(f)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.custom_output_list.addItem(item)
+
+        if self._custom_detected_field and self._custom_detected_field in fields:
+            self.custom_lookup_combo.setCurrentText(self._custom_detected_field)
+
+        self._log(self.custom_log, f"已加载 {table_name} 的 {len(fields)} 个字段。")
+
+    def _on_custom_query(self) -> None:
+        table_name = self.custom_table_combo.currentText()
+        lookup_field = self.custom_lookup_combo.currentText().strip()
+        if not lookup_field:
+            QMessageBox.warning(self, "提示", "请先点击「加载列配置」并选择查找字段。")
+            return
+        output_fields: list[str] = []
+        for i in range(self.custom_output_list.count()):
+            item = self.custom_output_list.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                output_fields.append(item.text())
+        if not output_fields:
+            QMessageBox.warning(self, "提示", "请至少勾选一个要查询的字段。")
+            return
+        codes = [ln.strip() for ln in self.custom_codes.toPlainText().splitlines() if ln.strip()]
+        if not codes:
+            QMessageBox.warning(self, "提示", "请先输入或导入查找码。")
+            return
+
+        keep_latest = self.custom_keep_latest.isChecked()
+        conn = self.config["connection"]
+        timeout = int(self.config["app"].get("query_timeout", 600))
+
+        self.custom_query_btn.setEnabled(False)
+        self.custom_export_btn.setEnabled(False)
+        self.custom_progress.setVisible(True)
+        self.custom_progress.setRange(0, len(codes))
+        self._log(self.custom_log, f"开始自定义查询：{table_name}，共 {len(codes)} 个码……")
+
+        self._worker = Worker(make_custom_query_task(
+            conn, timeout, table_name, lookup_field, output_fields, codes, keep_latest))
+        self._worker.progress.connect(self._on_custom_progress)
+        self._worker.finished_ok.connect(self._on_custom_done)
+        self._worker.failed.connect(self._on_custom_failed)
+        self._worker.start()
+
+    def _on_custom_progress(self, cur: int, total: int, msg: str) -> None:
+        self.custom_progress.setRange(0, max(1, total))
+        self.custom_progress.setValue(cur)
+        self.custom_progress.setFormat(f"{msg}（{cur}/{total}）")
+
+    def _on_custom_done(self, result: dict) -> None:
+        self.custom_query_btn.setEnabled(True)
+        self.custom_progress.setVisible(False)
+        self._custom_result = result
+        self._fill_table(self.custom_table, result["headers"], result["rows"],
+                         log=self.custom_log)
+        ok = len(result["rows"]) - len(result["errors"])
+        self._log(self.custom_log, f"查询完成：结果 {ok} 行，失败 {len(result['errors'])} 个码。")
+        for err in result["errors"]:
+            self._log(self.custom_log, f"  ✗ {err['code']}: {err['error']}")
+        self.custom_export_btn.setEnabled(True)
+
+    def _on_custom_failed(self, msg: str) -> None:
+        self.custom_query_btn.setEnabled(True)
+        self.custom_progress.setVisible(False)
+        self._log(self.custom_log, f"查询出错：{msg}")
+        QMessageBox.critical(self, "查询失败", msg)
+
+    def _on_custom_export(self) -> None:
+        if not self._custom_result:
+            return
+        headers = self._custom_result["headers"]
+        rows = self._custom_result["rows"]
+        default = str(self.output_dir / f"自定义查询_{_ts()}.xlsx")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出结果", default, "Excel 文件 (*.xlsx);;CSV 文件 (*.csv)")
+        if not path:
+            return
+        lower = path.lower()
+        if lower.endswith(".csv"):
+            exporter.save_csv(path, headers, rows)
+        else:
+            path = self._ensure_suffix(path, ".xlsx")
+            exporter.save_xlsx(path, [("自定义查询", headers, rows)])
+        self._log(self.custom_log, f"已导出：{path}")
         QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
 
     # ---------------- 时间范围查询 ----------------
