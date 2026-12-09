@@ -8,21 +8,22 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QDateTime
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDateTimeEdit, QFileDialog, QFrame,
-    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget,
-    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDateTimeEdit,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
+    QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
+    QWidget,
 )
 
 from core import exporter
-from core.import_sn import extract_sns, read_table_file
+from core.import_sn import extract_sns
 from core.multi_code import detect_code_type_by_header
-from core.custom_query import detect_input_column
+from core.custom_query import find_column_by_header
 from core.registry import Registry
 from .settings_dialog import SettingsDialog
 from .workers import (
-    Worker, make_bin_task, make_custom_query_task, make_multi_code_task,
-    make_time_task,
+    Worker, make_bin_task, make_custom_query_task, make_import_task,
+    make_multi_code_task, make_time_task,
 )
 
 PREVIEW_ROW_CAP = 1000
@@ -42,12 +43,13 @@ class MainWindow(QMainWindow):
         self.registry = registry
 
         self._worker: Worker | None = None
+        self._import_worker: Worker | None = None
         self._bin_result: dict | None = None
         self._time_result: dict | None = None
         self._multi_result: dict | None = None
         self._multi_forced_type: str | None = None
         self._custom_result: dict | None = None
-        self._custom_detected_field: str | None = None
+        self._custom_file: tuple[list[str], list[list]] | None = None
 
         self.setWindowTitle("数据直连查询程序")
         self.resize(1200, 800)
@@ -374,15 +376,12 @@ class MainWindow(QMainWindow):
             "自定义查询：选择数据表，用表里的某个字段作为查找键，查询该表其他一个或多个字段。"
             "支持手动输入或导入带标题行的文件。", "teal"))
 
-        # ① 选择数据表 & 输入码
-        card1, c1 = self._card("① 选择数据表 & 输入码", "blue")
-        row1 = QHBoxLayout()
-        row1.setSpacing(10)
-        row1.addWidget(QLabel("数据表:"))
+        # ① 选择数据表 & 输入码（数据表选择框与标题同一行）
         self.custom_table_combo = QComboBox()
         self.custom_table_combo.addItems(self.registry.table_names())
-        row1.addWidget(self.custom_table_combo, 1)
-        c1.addLayout(row1)
+        self.custom_table_combo.setMinimumWidth(220)
+        card1, c1 = self._card("① 选择数据表 & 输入码", "blue",
+                               header_widgets=[QLabel("数据表:"), self.custom_table_combo])
 
         self.custom_codes = QPlainTextEdit()
         self.custom_codes.setPlaceholderText("每行一个查找码，或点击「导入查找」导入文件")
@@ -391,20 +390,15 @@ class MainWindow(QMainWindow):
         c1.addWidget(self._hint("导入的文件第一行为标题行，从第二行开始为查找数据"))
         lay.addWidget(card1)
 
-        # ② 列配置
-        card2, c2 = self._card("② 列配置", "purple")
-        load_row = QHBoxLayout()
-        load_row.setSpacing(10)
+        # ② 列配置（导入/加载按钮与标题同一行）
         self.custom_import_btn = QPushButton("导入查找")
         self.custom_import_btn.setObjectName("secondary")
         self.custom_import_btn.clicked.connect(self._on_custom_import)
         self.custom_load_btn = QPushButton("加载列配置")
         self.custom_load_btn.setObjectName("secondary")
         self.custom_load_btn.clicked.connect(self._on_custom_load)
-        load_row.addWidget(self.custom_import_btn)
-        load_row.addWidget(self.custom_load_btn)
-        load_row.addStretch(1)
-        c2.addLayout(load_row)
+        card2, c2 = self._card("② 列配置", "purple",
+                               header_widgets=[self.custom_import_btn, self.custom_load_btn])
 
         map_row = QHBoxLayout()
         map_row.setSpacing(10)
@@ -413,7 +407,15 @@ class MainWindow(QMainWindow):
         map_row.addWidget(self.custom_lookup_combo, 1)
         c2.addLayout(map_row)
 
-        c2.addWidget(QLabel("查询字段（勾选一个或多个）:"))
+        qf_row = QHBoxLayout()
+        qf_row.setSpacing(10)
+        qf_row.addWidget(QLabel("查询字段（勾选一个或多个）:"))
+        self.custom_output_filter = QLineEdit()
+        self.custom_output_filter.setPlaceholderText("搜索字段…")
+        self.custom_output_filter.textChanged.connect(self._filter_custom_output)
+        qf_row.addWidget(self.custom_output_filter, 1)
+        c2.addLayout(qf_row)
+
         self.custom_output_list = QListWidget()
         self.custom_output_list.setMaximumHeight(130)
         c2.addWidget(self.custom_output_list)
@@ -507,13 +509,18 @@ class MainWindow(QMainWindow):
             self, "导入查找文件", str(self.output_dir), "表格文件 (*.xlsx *.csv)")
         if not path:
             return
-        try:
-            sn_aliases = self.config["app"].get("sn_aliases", {})
-            headers, rows = read_table_file(path, sn_aliases)
-            sns, col_name, fallback = extract_sns(headers, rows, sn_aliases)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "导入失败", str(exc))
-            return
+        self.bin_import_btn.setEnabled(False)
+        self._import_worker = Worker(make_import_task(
+            path, self.config["app"].get("sn_aliases", {})))
+        self._import_worker.finished_ok.connect(self._on_bin_import_done)
+        self._import_worker.failed.connect(self._on_bin_import_failed)
+        self._import_worker.start()
+
+    def _on_bin_import_done(self, result) -> None:
+        self.bin_import_btn.setEnabled(True)
+        headers, rows = result
+        sn_aliases = self.config["app"].get("sn_aliases", {})
+        sns, col_name, fallback = extract_sns(headers, rows, sn_aliases)
         if not sns:
             QMessageBox.warning(self, "导入结果", "文件中没有找到可用的 SN 数据。")
             return
@@ -524,6 +531,10 @@ class MainWindow(QMainWindow):
             msg = f"已导入 {len(sns)} 个 SN。识别到列：{col_name}"
         self._log(self.bin_log, msg)
         QMessageBox.information(self, "导入完成", msg)
+
+    def _on_bin_import_failed(self, msg: str) -> None:
+        self.bin_import_btn.setEnabled(True)
+        QMessageBox.warning(self, "导入失败", msg)
 
     def _on_bin_query(self) -> None:
         codes = [ln.strip() for ln in self.bin_codes.toPlainText().splitlines() if ln.strip()]
@@ -604,31 +615,36 @@ class MainWindow(QMainWindow):
             self, "导入查找文件", str(self.output_dir), "表格文件 (*.xlsx *.csv)")
         if not path:
             return
-        try:
-            sn_aliases = self.config["app"].get("sn_aliases", {})
-            headers, rows = read_table_file(path, sn_aliases)
-            detected = detect_code_type_by_header(headers, sn_aliases)
-            if detected is None:
-                col_idx, forced_type, col_name, fallback = 0, None, None, True
-            else:
-                col_idx, forced_type, col_name = detected
-                fallback = False
+        self.multi_import_btn.setEnabled(False)
+        self._import_worker = Worker(make_import_task(
+            path, self.config["app"].get("sn_aliases", {})))
+        self._import_worker.finished_ok.connect(self._on_multi_import_done)
+        self._import_worker.failed.connect(self._on_multi_import_failed)
+        self._import_worker.start()
 
-            sns: list[str] = []
-            seen: set[str] = set()
-            for r in rows:
-                if col_idx >= len(r):
-                    continue
-                v = r[col_idx]
-                if v is None or str(v).strip() == "":
-                    continue
-                s = str(v).strip()
-                if s not in seen:
-                    seen.add(s)
-                    sns.append(s)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "导入失败", str(exc))
-            return
+    def _on_multi_import_done(self, result) -> None:
+        self.multi_import_btn.setEnabled(True)
+        headers, rows = result
+        sn_aliases = self.config["app"].get("sn_aliases", {})
+        detected = detect_code_type_by_header(headers, sn_aliases)
+        if detected is None:
+            col_idx, forced_type, col_name, fallback = 0, None, None, True
+        else:
+            col_idx, forced_type, col_name = detected
+            fallback = False
+
+        sns: list[str] = []
+        seen: set[str] = set()
+        for r in rows:
+            if col_idx >= len(r):
+                continue
+            v = r[col_idx]
+            if v is None or str(v).strip() == "":
+                continue
+            s = str(v).strip()
+            if s not in seen:
+                seen.add(s)
+                sns.append(s)
         if not sns:
             QMessageBox.warning(self, "导入结果", "文件中没有找到可用的码数据。")
             return
@@ -642,6 +658,10 @@ class MainWindow(QMainWindow):
             msg = f"已导入 {len(sns)} 个码。识别到列：{col_name}（类型 {forced_type}）。"
         self._log(self.multi_log, msg)
         QMessageBox.information(self, "导入完成", msg)
+
+    def _on_multi_import_failed(self, msg: str) -> None:
+        self.multi_import_btn.setEnabled(True)
+        QMessageBox.warning(self, "导入失败", msg)
 
     def _on_multi_query(self) -> None:
         codes = [ln.strip() for ln in self.multi_codes.toPlainText().splitlines() if ln.strip()]
@@ -720,42 +740,34 @@ class MainWindow(QMainWindow):
             self, "导入查找文件", str(self.output_dir), "表格文件 (*.xlsx *.csv)")
         if not path:
             return
-        try:
-            headers, rows = read_table_file(path, self.config["app"].get("sn_aliases", {}))
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "导入失败", str(exc))
-            return
+        self.custom_import_btn.setEnabled(False)
+        self._import_worker = Worker(make_import_task(
+            path, self.config["app"].get("sn_aliases", {})))
+        self._import_worker.finished_ok.connect(self._on_custom_import_done)
+        self._import_worker.failed.connect(self._on_custom_import_failed)
+        self._import_worker.start()
 
-        fields = self._custom_fields()
-        col_idx, detected_field = detect_input_column(headers, fields)
-
-        codes: list[str] = []
-        seen: set[str] = set()
-        for r in rows:
-            if col_idx >= len(r):
-                continue
-            v = r[col_idx]
-            if v is None or str(v).strip() == "":
-                continue
-            s = str(v).strip()
-            if s not in seen:
-                seen.add(s)
-                codes.append(s)
-        if not codes:
-            QMessageBox.warning(self, "导入结果", "文件中没有找到可用的查找数据。")
-            return
-
-        self.custom_codes.blockSignals(True)
-        self.custom_codes.setPlainText("\n".join(codes))
-        self.custom_codes.blockSignals(False)
-        self._custom_detected_field = detected_field
-
-        col_desc = headers[col_idx] if col_idx < len(headers) else f"第{col_idx + 1}列"
-        msg = f"已导入 {len(codes)} 个查找码，使用列：{col_desc}"
-        if detected_field:
-            msg += f"（识别为表字段 {detected_field}）"
-        self._log(self.custom_log, msg)
+    def _on_custom_import_done(self, result) -> None:
+        self.custom_import_btn.setEnabled(True)
+        headers, rows = result
+        self._custom_file = (headers, rows)
+        ncols = len(headers)
+        nrows = len(rows)
+        msg = (f"已导入文件（{ncols} 列 × {nrows} 行）。\n"
+               "请点击「加载列配置」，再选择“查找字段”来确定用文件的哪一列查找。")
+        self._log(self.custom_log, f"已导入文件：{ncols} 列 × {nrows} 行，列："
+                                   + ", ".join(str(h) for h in headers if h))
         QMessageBox.information(self, "导入完成", msg)
+
+    def _on_custom_import_failed(self, msg: str) -> None:
+        self.custom_import_btn.setEnabled(True)
+        QMessageBox.warning(self, "导入失败", msg)
+
+    def _filter_custom_output(self, text: str) -> None:
+        t = text.lower()
+        for i in range(self.custom_output_list.count()):
+            item = self.custom_output_list.item(i)
+            item.setHidden(t not in item.text().lower())
 
     def _on_custom_load(self) -> None:
         table_name = self.custom_table_combo.currentText()
@@ -764,20 +776,26 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "提示", "请先选择数据表。")
             return
 
+        # 查找字段下拉：可编辑 + 自动补全（支持搜索）
         self.custom_lookup_combo.blockSignals(True)
         self.custom_lookup_combo.clear()
         self.custom_lookup_combo.addItems(fields)
         self.custom_lookup_combo.blockSignals(False)
+        self.custom_lookup_combo.setEditable(True)
+        completer = QCompleter(fields, self)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.custom_lookup_combo.setCompleter(completer)
+        self.custom_lookup_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
 
+        # 查询字段勾选列表
         self.custom_output_list.clear()
         for f in fields:
             item = QListWidgetItem(f)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Unchecked)
             self.custom_output_list.addItem(item)
-
-        if self._custom_detected_field and self._custom_detected_field in fields:
-            self.custom_lookup_combo.setCurrentText(self._custom_detected_field)
+        self.custom_output_filter.clear()
 
         self._log(self.custom_log, f"已加载 {table_name} 的 {len(fields)} 个字段。")
 
@@ -787,6 +805,10 @@ class MainWindow(QMainWindow):
         if not lookup_field:
             QMessageBox.warning(self, "提示", "请先点击「加载列配置」并选择查找字段。")
             return
+        fields = self._custom_fields()
+        if lookup_field not in fields:
+            QMessageBox.warning(self, "提示", f"查找字段“{lookup_field}”不是该表的有效字段，请从下拉列表中选择。")
+            return
         output_fields: list[str] = []
         for i in range(self.custom_output_list.count()):
             item = self.custom_output_list.item(i)
@@ -795,10 +817,27 @@ class MainWindow(QMainWindow):
         if not output_fields:
             QMessageBox.warning(self, "提示", "请至少勾选一个要查询的字段。")
             return
-        codes = [ln.strip() for ln in self.custom_codes.toPlainText().splitlines() if ln.strip()]
-        if not codes:
-            QMessageBox.warning(self, "提示", "请先输入或导入查找码。")
-            return
+        # 确定查找码：有导入文件则按“查找字段”匹配文件列，否则用手动输入
+        if self._custom_file is not None:
+            headers, rows = self._custom_file
+            col_idx = find_column_by_header(headers, lookup_field)
+            if col_idx is None:
+                QMessageBox.warning(
+                    self, "提示",
+                    f"导入文件中没有与查找字段“{lookup_field}”同名的列。\n"
+                    f"文件列为：{', '.join(str(h) for h in headers if h)}")
+                return
+            codes = [str(r[col_idx]).strip() for r in rows
+                     if col_idx < len(r) and r[col_idx] not in (None, "")
+                     and str(r[col_idx]).strip()]
+            if not codes:
+                QMessageBox.warning(self, "提示", f"文件列“{lookup_field}”中没有数据。")
+                return
+        else:
+            codes = [ln.strip() for ln in self.custom_codes.toPlainText().splitlines() if ln.strip()]
+            if not codes:
+                QMessageBox.warning(self, "提示", "请先输入或导入查找码。")
+                return
 
         keep_latest = self.custom_keep_latest.isChecked()
         conn = self.config["connection"]

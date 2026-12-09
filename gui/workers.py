@@ -8,6 +8,7 @@ from core.bin_query import run_bin_query
 from core.time_query import run_time_query
 from core.multi_code import run_multi_code
 from core.custom_query import run_custom_query
+from core.import_sn import read_table_file
 from db.connection import DbClient
 
 
@@ -97,4 +98,11 @@ def make_custom_query_task(conn_cfg: dict, query_timeout: int, table: str,
                                     codes, keep_latest, progress=progress)
         finally:
             client.close()
+    return task
+
+
+def make_import_task(path: str, sn_aliases: dict):
+    """在后台线程读取导入文件，返回 (headers, rows)，避免阻塞界面。"""
+    def task(progress=None):
+        return read_table_file(path, sn_aliases)
     return task

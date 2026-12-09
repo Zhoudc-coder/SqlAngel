@@ -28,7 +28,9 @@ from core.import_sn import detect_sn_column, extract_sns, read_table_file  # noq
 from core.multi_code import (  # noqa: E402
     detect_code_type_by_value, detect_code_type_by_header, run_multi_code,
 )
-from core.custom_query import detect_input_column, run_custom_query  # noqa: E402
+from core.custom_query import (  # noqa: E402
+    detect_input_column, find_column_by_header, run_custom_query,
+)
 from core import exporter  # noqa: E402
 from core.registry import get_registry  # noqa: E402
 
@@ -410,6 +412,12 @@ class TestCustomQuery(unittest.TestCase):
         self.assertEqual(detect_input_column(["序号", "SN"], fields), (1, "SN"))
         self.assertEqual(detect_input_column(["明码"], fields), (0, "明码"))
         self.assertEqual(detect_input_column(["其他"], fields), (0, None))
+
+    def test_find_column_by_header(self):
+        headers = ["SN", "Swing_Arm_C2177P614-2__Sn", "TestTime"]
+        self.assertEqual(find_column_by_header(headers, "Swing_Arm_C2177P614-2__Sn"), 1)
+        self.assertEqual(find_column_by_header(headers, "sn"), 0)
+        self.assertIsNone(find_column_by_header(headers, "不存在"))
 
     def _client(self):
         class Client:

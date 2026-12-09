@@ -232,18 +232,19 @@ QListWidget::item:selected {
 
 /* ---------------- 进度条 ---------------- */
 QProgressBar {
-    background: #EAF0F8;
-    border: none;
-    border-radius: 8px;
-    height: 12px;
+    background: #E3EAF5;
+    border: 1px solid #C9D3E5;
+    border-radius: 10px;
+    height: 20px;
     text-align: center;
-    color: #7A8494;
-    font-size: 11px;
+    color: #2F6FED;
+    font-size: 12px;
+    font-weight: 700;
 }
 QProgressBar::chunk {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
                                 stop:0 #63A2FF, stop:1 #4C8DFF);
-    border-radius: 8px;
+    border-radius: 9px;
 }
 
 /* ---------------- 分组框 ---------------- */

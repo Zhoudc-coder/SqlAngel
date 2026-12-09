@@ -22,6 +22,15 @@ def detect_input_column(headers, table_fields):
     return 0, None
 
 
+def find_column_by_header(headers, field_name):
+    """查找标题等于 field_name 的列索引，找不到返回 None（大小写不敏感、去首尾空格）。"""
+    target = str(field_name).strip().lower()
+    for i, h in enumerate(headers):
+        if h is not None and str(h).strip().lower() == target:
+            return i
+    return None
+
+
 def run_custom_query(client: DbClient, table: str, lookup_field: str,
                      output_fields: list[str], codes: list[str],
                      keep_latest: bool = True,
