@@ -108,6 +108,7 @@ class MainWindow(QMainWindow):
         """卡片：标题（可选）+ 右侧附加控件在同一行，内容放在下方。"""
         card = QFrame()
         card.setObjectName("card")
+        card.setProperty("accent", accent)
         inner = QVBoxLayout(card)
         inner.setContentsMargins(16, 12, 16, 14)
         inner.setSpacing(10)

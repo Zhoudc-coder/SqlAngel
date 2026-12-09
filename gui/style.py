@@ -39,15 +39,21 @@ QLabel#appSubtitle {
     color: #8A94A6;
 }
 
-/* ---------------- 卡片 ---------------- */
+/* ---------------- 卡片（左侧彩色条增强层次感） ---------------- */
 QFrame#card {
     background: #FFFFFF;
     border: 1px solid #E7EDF6;
+    border-left: 4px solid #C9D3E5;
     border-radius: 12px;
 }
+QFrame#card[accent="blue"]   { border-left: 4px solid #2F6FED; }
+QFrame#card[accent="green"]  { border-left: 4px solid #1FA96E; }
+QFrame#card[accent="orange"] { border-left: 4px solid #F08C3C; }
+QFrame#card[accent="purple"] { border-left: 4px solid #6F5FD6; }
+QFrame#card[accent="teal"]   { border-left: 4px solid #0E9FB0; }
 QLabel[cardTitle="true"] {
-    font-size: 14px;
-    font-weight: 600;
+    font-size: 15px;
+    font-weight: 700;
 }
 QLabel[cardTitle="true"][accent="blue"]   { color: #2F6FED; }
 QLabel[cardTitle="true"][accent="green"]  { color: #1FA96E; }
@@ -63,19 +69,23 @@ QLabel[hint="true"] {
 /* ---------------- 彩色横幅 ---------------- */
 QLabel[banner="blue"] {
     background: #EAF2FF; color: #2F6FED;
-    border-radius: 10px; padding: 11px 16px; font-size: 13px;
+    border-left: 4px solid #2F6FED;
+    border-radius: 10px; padding: 11px 16px; font-size: 13px; font-weight: 600;
 }
 QLabel[banner="green"] {
     background: #E5F7EF; color: #1FA96E;
-    border-radius: 10px; padding: 11px 16px; font-size: 13px;
+    border-left: 4px solid #1FA96E;
+    border-radius: 10px; padding: 11px 16px; font-size: 13px; font-weight: 600;
 }
 QLabel[banner="orange"] {
     background: #FFF3E3; color: #E8872E;
-    border-radius: 10px; padding: 11px 16px; font-size: 13px;
+    border-left: 4px solid #F08C3C;
+    border-radius: 10px; padding: 11px 16px; font-size: 13px; font-weight: 600;
 }
 QLabel[banner="purple"] {
     background: #F0EEFC; color: #6F5FD6;
-    border-radius: 10px; padding: 11px 16px; font-size: 13px;
+    border-left: 4px solid #6F5FD6;
+    border-radius: 10px; padding: 11px 16px; font-size: 13px; font-weight: 600;
 }
 
 /* ---------------- 按钮 ---------------- */
@@ -86,13 +96,15 @@ QPushButton {
 }
 QPushButton#primary {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                                stop:0 #63A2FF, stop:1 #4C8DFF);
+                                stop:0 #6AA7FF, stop:1 #4C8DFF);
     color: #FFFFFF;
-    border: none;
+    border: 1px solid #3F7EEF;
+    border-radius: 8px;
+    padding: 9px 26px;
 }
 QPushButton#primary:hover    { background: #4C8DFF; }
 QPushButton#primary:pressed  { background: #3F7EEF; }
-QPushButton#primary:disabled { background: #C9DBF8; color: #F2F6FD; }
+QPushButton#primary:disabled { background: #C9DBF8; color: #F2F6FD; border-color: #C9DBF8; }
 
 QPushButton#secondary {
     background: #FFFFFF;
