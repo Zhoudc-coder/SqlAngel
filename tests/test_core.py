@@ -25,6 +25,9 @@ from core.bin_query import detect_code_type, run_bin_query  # noqa: E402
 from core.convert import format_cell, datetime_to_serial, serial_to_datetime  # noqa: E402
 from core.time_query import drop_empty_columns, run_time_query  # noqa: E402
 from core.import_sn import detect_sn_column, extract_sns  # noqa: E402
+from core.multi_code import (  # noqa: E402
+    detect_code_type_by_value, detect_code_type_by_header, run_multi_code,
+)
 from core import exporter  # noqa: E402
 from core.registry import get_registry  # noqa: E402
 
@@ -98,7 +101,7 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(len(reg.tables), 52)
         headers = reg.bin_headers(include_query_code=False)
         self.assertEqual(len(headers), 185)
-        self.assertEqual(headers[0], "SN")
+        self.assertEqual(headers[0], "Bracket_SN")
         self.assertEqual(headers[1], "CS中支撑_Sn")
         self.assertEqual(len(set(headers)), len(headers))
 
@@ -117,7 +120,7 @@ class TestBinQuery(unittest.TestCase):
         self.assertEqual(len(res["errors"]), 0)
         headers, rows = res["headers"], res["rows"]
         self.assertEqual(headers[0], "查询码")
-        self.assertEqual(self._col(headers, rows, "SN"), ["ABC00001D"])
+        self.assertEqual(self._col(headers, rows, "Bracket_SN"), ["ABC00001D"])
         self.assertEqual(self._col(headers, rows, "CS中支撑_Sn"), ["ABC000017"])
         self.assertEqual(self._col(headers, rows, "SN_Floor_L"), ["FL"])
         self.assertEqual(self._col(headers, rows, "SNB"), ["ABC00001M"])
@@ -130,7 +133,7 @@ class TestBinQuery(unittest.TestCase):
     def test_7_code_entry(self):
         res = run_bin_query(self.client, self.reg, ["ABC000017"], include_query_code=False)
         headers, rows = res["headers"], res["rows"]
-        self.assertEqual(self._col(headers, rows, "SN"), ["ABC00001D"])
+        self.assertEqual(self._col(headers, rows, "Bracket_SN"), ["ABC00001D"])
         self.assertEqual(self._col(headers, rows, "CS中支撑_Sn"), ["ABC000017"])
 
     def test_bad_code(self):
@@ -280,6 +283,67 @@ class TestSnImport(unittest.TestCase):
         self.assertEqual(sns, ["HYP01", "HYP02"])
         self.assertFalse(fallback)
         self.assertEqual(col, "CS_SN")
+
+
+class TestMultiCode(unittest.TestCase):
+    def setUp(self):
+        self.aliases = {
+            "Bracket_SN": ["Bracket_SN", "bracket"],
+            "CS_SN": ["CS_SN", "CS中支撑_Sn"],
+            "SN48": ["明码", "48位SN", "Serial Number"],
+        }
+
+    def test_detect_value(self):
+        self.assertEqual(detect_code_type_by_value("ABC00001D"), "Bracket_SN")
+        self.assertEqual(detect_code_type_by_value("ABC000017"), "CS_SN")
+        self.assertEqual(detect_code_type_by_value("A" * 48), "SN48")
+        self.assertIsNone(detect_code_type_by_value("ABC"))
+        self.assertIsNone(detect_code_type_by_value("ABC00001X"))
+
+    def test_detect_header(self):
+        self.assertEqual(detect_code_type_by_header(["SN", "明码"], self.aliases)[1], "SN48")
+        self.assertEqual(detect_code_type_by_header(["CS中支撑_Sn"], self.aliases)[1], "CS_SN")
+        self.assertEqual(detect_code_type_by_header(["Bracket"], self.aliases)[1], "Bracket_SN")
+        self.assertIsNone(detect_code_type_by_header(["SN"], self.aliases))
+
+    def _client(self):
+        class Client:
+            def __init__(self):
+                self.tables = {
+                    "Table_Bracket绑码": [{"SN": "ABC00001D", "CS中支撑_Sn": "ABC000017"}],
+                    "Table_搓动码绑码": [{"SN": "ABC00001D", "明码": "M" * 48}],
+                }
+
+            def fetch_latest_by_sn(self, table, sn_field, sn_value, fields):
+                for row in self.tables.get(table, []):
+                    if str(row.get(sn_field, "")) == str(sn_value):
+                        return {f: row.get(f, "") for f in fields}
+                return None
+        return Client()
+
+    def test_convert_bracket(self):
+        res = run_multi_code(self._client(), ["ABC00001D"])
+        self.assertEqual(res["headers"], ["输入码", "Bracket_SN", "CS_SN", "48位SN"])
+        self.assertEqual(res["rows"][0], ["ABC00001D", "ABC00001D", "ABC000017", "M" * 48])
+        self.assertEqual(res["errors"], [])
+
+    def test_convert_cs(self):
+        res = run_multi_code(self._client(), ["ABC000017"])
+        self.assertEqual(res["rows"][0], ["ABC000017", "ABC00001D", "ABC000017", "M" * 48])
+
+    def test_convert_sn48(self):
+        res = run_multi_code(self._client(), ["M" * 48])
+        self.assertEqual(res["rows"][0], ["M" * 48, "ABC00001D", "ABC000017", "M" * 48])
+
+    def test_convert_bad(self):
+        res = run_multi_code(self._client(), ["BADCODE"])
+        self.assertEqual(len(res["errors"]), 1)
+
+    def test_forced_type(self):
+        res = run_multi_code(self._client(), ["ABC00001D"], forced_type="Bracket_SN")
+        self.assertEqual(res["rows"][0][1], "ABC00001D")
+        self.assertEqual(res["rows"][0][2], "ABC000017")
+        self.assertEqual(res["rows"][0][3], "M" * 48)
 
 
 class TestTimeQueryFilter(unittest.TestCase):

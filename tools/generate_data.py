@@ -139,10 +139,11 @@ def build_bin_mapping(tables_by_name: dict) -> dict:
             outputs = [{"db": f, "name": f"{table}_{f}"} for f in business]
             outputs.append({"db": "TestTime", "name": f"{table}Time"})
 
-        # 首表（Table_Bracket绑码）在最前面补两个身份列：Bracket_SN 与 CS_SN
+        # 首表（Table_Bracket绑码）在最前面补两个身份列：Bracket_SN 与 CS_SN。
+        # 注意：库里字段名是 [SN]（对应 D 结尾的 Bracket_SN），导出列名改成 Bracket_SN 以免歧义。
         if table == "Table_Bracket绑码":
             outputs = (
-                [{"db": "SN", "name": "SN"},
+                [{"db": "SN", "name": "Bracket_SN"},
                  {"db": "CS中支撑_Sn", "name": "CS中支撑_Sn"}]
                 + outputs
             )

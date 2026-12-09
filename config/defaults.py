@@ -49,6 +49,7 @@ def build_default_config() -> dict:
                                "bracket", "支架SN", "支架序列号"],
                 "CS_SN": ["CS_SN", "cs sn", "CS SN", "CS中支撑_Sn", "CS_Sn", "CS",
                           "cs", "CS序列号"],
+                "SN48": ["明码", "产品序列号", "Serial Number", "48位SN", "48位"],
             },
         },
     }

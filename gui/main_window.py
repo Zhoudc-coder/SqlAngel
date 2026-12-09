@@ -16,9 +16,10 @@ from PySide6.QtWidgets import (
 
 from core import exporter
 from core.import_sn import extract_sns, read_table_file
+from core.multi_code import detect_code_type_by_header
 from core.registry import Registry
 from .settings_dialog import SettingsDialog
-from .workers import Worker, make_bin_task, make_time_task
+from .workers import Worker, make_bin_task, make_multi_code_task, make_time_task
 
 PREVIEW_ROW_CAP = 1000
 
@@ -39,6 +40,8 @@ class MainWindow(QMainWindow):
         self._worker: Worker | None = None
         self._bin_result: dict | None = None
         self._time_result: dict | None = None
+        self._multi_result: dict | None = None
+        self._multi_forced_type: str | None = None
 
         self.setWindowTitle("数据直连查询程序")
         self.resize(1200, 800)
@@ -61,6 +64,7 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_time_tab(), "时间范围查询")
         self.tabs.addTab(self._build_bin_tab(), "分Bin信息查询")
+        self.tabs.addTab(self._build_multi_tab(), "多码转换")
         body_lay.addWidget(self.tabs)
         root.addWidget(body, 1)
 
@@ -295,6 +299,63 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.bin_log)
         return w
 
+    # ---------------- 多码转换页 ----------------
+    def _build_multi_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 10, 4, 4)
+        lay.setSpacing(10)
+
+        lay.addWidget(self._banner(
+            "多码转换：输入 Bracket_SN / CS_SN / 48位SN 任意一类码，自动查出另外两类码。"
+            "支持批量粘贴或导入文件（自动识别列）。", "purple"))
+
+        card1, c1 = self._card("① 输入码", "blue")
+        self.multi_codes = QPlainTextEdit()
+        self.multi_codes.setPlaceholderText(
+            "每行一个码，例如：\nXXXX1234D（9位 D结尾）\nXXXX12347（9位 7结尾）\n48位SN（共48位）")
+        self.multi_codes.setFixedHeight(88)
+        self.multi_codes.textChanged.connect(self._on_multi_codes_edited)
+        c1.addWidget(self.multi_codes)
+        c1.addWidget(self._hint("Bracket_SN=9位D结尾　·　CS_SN=9位7结尾　·　48位SN=48位"))
+        lay.addWidget(card1)
+
+        card2, c2 = self._card("② 转换选项", "orange")
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.multi_format = QComboBox()
+        self.multi_format.addItems(["xlsx", "csv"])
+        self.multi_import_btn = QPushButton("导入查找")
+        self.multi_import_btn.setObjectName("secondary")
+        self.multi_import_btn.clicked.connect(self._on_multi_import)
+        self.multi_query_btn = QPushButton("开始转换")
+        self.multi_query_btn.setObjectName("primary")
+        self.multi_query_btn.clicked.connect(self._on_multi_query)
+        self.multi_export_btn = QPushButton("导出结果")
+        self.multi_export_btn.setObjectName("secondary")
+        self.multi_export_btn.setEnabled(False)
+        self.multi_export_btn.clicked.connect(self._on_multi_export)
+        row.addWidget(QLabel("导出格式:"))
+        row.addWidget(self.multi_format)
+        row.addStretch(1)
+        row.addWidget(self.multi_import_btn)
+        row.addWidget(self.multi_query_btn)
+        row.addWidget(self.multi_export_btn)
+        c2.addLayout(row)
+        lay.addWidget(card2)
+
+        card3, c3 = self._card("③ 转换结果", "teal")
+        self.multi_table = QTableWidget()
+        self.multi_table.setAlternatingRowColors(True)
+        self.multi_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        c3.addWidget(self.multi_table)
+        lay.addWidget(card3, 1)
+
+        self.multi_log, self.multi_progress = self._make_log_progress()
+        lay.addWidget(self.multi_progress)
+        lay.addWidget(self.multi_log)
+        return w
+
     # ---------------- 工具 ----------------
     @staticmethod
     def _log(log: QPlainTextEdit, msg: str) -> None:
@@ -307,7 +368,8 @@ class MainWindow(QMainWindow):
         return path
 
     def _fill_table(self, table: QTableWidget, headers: list[str],
-                    rows: list[list], cap: int = PREVIEW_ROW_CAP) -> None:
+                    rows: list[list], cap: int = PREVIEW_ROW_CAP,
+                    log: QPlainTextEdit | None = None) -> None:
         table.clear()
         table.setColumnCount(len(headers))
         table.setHorizontalHeaderLabels([str(h) for h in headers])
@@ -317,8 +379,8 @@ class MainWindow(QMainWindow):
             for c, v in enumerate(row):
                 text = "" if v is None else str(v)
                 table.setItem(r, c, QTableWidgetItem(text))
-        if len(rows) > cap:
-            self._log(self.bin_log, f"（预览仅显示前 {cap} 行，导出时包含全部 {len(rows)} 行）")
+        if len(rows) > cap and log is not None:
+            self._log(log, f"（预览仅显示前 {cap} 行，导出时包含全部 {len(rows)} 行）")
 
     def _set_all_tables(self, checked: bool) -> None:
         state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
@@ -400,7 +462,7 @@ class MainWindow(QMainWindow):
         self.bin_query_btn.setEnabled(True)
         self.bin_progress.setVisible(False)
         self._bin_result = result
-        self._fill_table(self.bin_table, result["headers"], result["rows"])
+        self._fill_table(self.bin_table, result["headers"], result["rows"], log=self.bin_log)
         self._log(self.bin_log, f"查询完成：成功 {len(result['rows']) - len(result['errors'])} 行，"
                                 f"失败 {len(result['errors'])} 行。")
         for err in result["errors"]:
@@ -435,6 +497,121 @@ class MainWindow(QMainWindow):
             path = self._ensure_suffix(path, ".csv")
             exporter.save_csv(path, headers, rows)
         self._log(self.bin_log, f"已导出：{path}")
+        QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
+
+    # ---------------- 多码转换 ----------------
+    def _on_multi_codes_edited(self) -> None:
+        self._multi_forced_type = None
+
+    def _on_multi_import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入查找文件", str(self.output_dir), "表格文件 (*.xlsx *.csv)")
+        if not path:
+            return
+        try:
+            headers, rows = read_table_file(path)
+            sn_aliases = self.config["app"].get("sn_aliases", {})
+            detected = detect_code_type_by_header(headers, sn_aliases)
+            if detected is None:
+                col_idx, forced_type, col_name, fallback = 0, None, None, True
+            else:
+                col_idx, forced_type, col_name = detected
+                fallback = False
+
+            sns: list[str] = []
+            seen: set[str] = set()
+            for r in rows:
+                if col_idx >= len(r):
+                    continue
+                v = r[col_idx]
+                if v is None or str(v).strip() == "":
+                    continue
+                s = str(v).strip()
+                if s not in seen:
+                    seen.add(s)
+                    sns.append(s)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "导入失败", str(exc))
+            return
+        if not sns:
+            QMessageBox.warning(self, "导入结果", "文件中没有找到可用的码数据。")
+            return
+        self.multi_codes.blockSignals(True)
+        self.multi_codes.setPlainText("\n".join(sns))
+        self.multi_codes.blockSignals(False)
+        self._multi_forced_type = forced_type
+        if fallback:
+            msg = f"已导入 {len(sns)} 个码。未识别到列类型，将按码特征自动识别。"
+        else:
+            msg = f"已导入 {len(sns)} 个码。识别到列：{col_name}（类型 {forced_type}）。"
+        self._log(self.multi_log, msg)
+        QMessageBox.information(self, "导入完成", msg)
+
+    def _on_multi_query(self) -> None:
+        codes = [ln.strip() for ln in self.multi_codes.toPlainText().splitlines() if ln.strip()]
+        if not codes:
+            QMessageBox.warning(self, "提示", "请先输入或导入至少一个码。")
+            return
+        conn = self.config["connection"]
+        timeout = int(self.config["app"].get("query_timeout", 600))
+        forced_type = self._multi_forced_type
+        self.multi_query_btn.setEnabled(False)
+        self.multi_export_btn.setEnabled(False)
+        self.multi_progress.setVisible(True)
+        self.multi_progress.setRange(0, len(codes))
+        self._log(self.multi_log, f"开始多码转换，共 {len(codes)} 个码……")
+
+        self._worker = Worker(make_multi_code_task(conn, timeout, codes, forced_type))
+        self._worker.progress.connect(self._on_multi_progress)
+        self._worker.finished_ok.connect(self._on_multi_done)
+        self._worker.failed.connect(self._on_multi_failed)
+        self._worker.start()
+
+    def _on_multi_progress(self, cur: int, total: int, msg: str) -> None:
+        self.multi_progress.setRange(0, max(1, total))
+        self.multi_progress.setValue(cur)
+        self.multi_progress.setFormat(f"{msg}（{cur}/{total}）")
+
+    def _on_multi_done(self, result: dict) -> None:
+        self.multi_query_btn.setEnabled(True)
+        self.multi_progress.setVisible(False)
+        self._multi_result = result
+        self._fill_table(self.multi_table, result["headers"], result["rows"],
+                         log=self.multi_log)
+        ok = len(result["rows"]) - len(result["errors"])
+        self._log(self.multi_log, f"转换完成：成功 {ok} 行，失败 {len(result['errors'])} 行。")
+        for err in result["errors"]:
+            self._log(self.multi_log, f"  ✗ {err['code']}: {err['error']}")
+        self.multi_export_btn.setEnabled(True)
+
+    def _on_multi_failed(self, msg: str) -> None:
+        self.multi_query_btn.setEnabled(True)
+        self.multi_progress.setVisible(False)
+        self._log(self.multi_log, f"转换出错：{msg}")
+        QMessageBox.critical(self, "转换失败", msg)
+
+    def _on_multi_export(self) -> None:
+        if not self._multi_result:
+            return
+        fmt = self.multi_format.currentText()
+        headers = self._multi_result["headers"]
+        rows = self._multi_result["rows"]
+        default = str(self.output_dir / f"多码转换_{_ts()}.{fmt}")
+        if fmt == "xlsx":
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出结果", default, "Excel 文件 (*.xlsx)")
+            if not path:
+                return
+            path = self._ensure_suffix(path, ".xlsx")
+            exporter.save_xlsx(path, [("多码转换", headers, rows)])
+        else:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出结果", default, "CSV 文件 (*.csv)")
+            if not path:
+                return
+            path = self._ensure_suffix(path, ".csv")
+            exporter.save_csv(path, headers, rows)
+        self._log(self.multi_log, f"已导出：{path}")
         QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
 
     # ---------------- 时间范围查询 ----------------
