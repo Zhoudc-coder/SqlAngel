@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Callable
 
 from db.connection import DbClient
+from .convert import format_cell
 
 ProgressFn = Callable[[int, int, str], None]
 
@@ -69,7 +70,8 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
                      output_fields: list[str], codes: list[str],
                      keep_latest: bool = True,
                      progress: ProgressFn | None = None,
-                     cancel_event=None) -> dict:
+                     cancel_event=None,
+                     date_epoch: str = "1900-01-01") -> dict:
     """执行自定义查询。
 
     性能策略：
@@ -80,6 +82,7 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
     keep_latest=True ：每个输入码取最新一条（按 TestTime 最新）。
     keep_latest=False：返回全部匹配行（一个码可能展开成多行）。
     cancel_event：可选 threading.Event，置位时中止查询（抛 CancelledError）。
+    date_epoch：日期字段（TestTime/StartTime/EndTime）格式化用的基准日。
 
     返回 {"headers", "rows", "errors"}；headers = [lookup_field] + output_fields。
     """
@@ -123,7 +126,7 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
             progress(-1, -1, "构建内存索引…")
         index = _build_index(all_rows, lookup_field)
 
-    # 逐码输出（内存匹配，速度快）
+    # 逐码输出（内存匹配，速度快；日期字段统一转成字符串，避免导出成 4XXXX.xxx）
     rows: list[list] = []
     for raw in codes:
         code = (raw or "").strip()
@@ -135,9 +138,11 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
             continue
         if keep_latest:
             latest = max(matches, key=lambda r: r.get("TestTime") or "")
-            rows.append([code] + [latest.get(f, "") for f in output_fields])
+            rows.append([code] + [format_cell(f, latest.get(f, ""), date_epoch)
+                                  for f in output_fields])
         else:
             for r in matches:
-                rows.append([code] + [r.get(f, "") for f in output_fields])
+                rows.append([code] + [format_cell(f, r.get(f, ""), date_epoch)
+                                      for f in output_fields])
 
     return {"headers": headers, "rows": rows, "errors": []}

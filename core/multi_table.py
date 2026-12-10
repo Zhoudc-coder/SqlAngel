@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Callable
 
 from db.connection import DbClient
+from .convert import format_cell
 from .registry import Registry
 
 ProgressFn = Callable[[int, int, str], None]
@@ -24,8 +25,11 @@ def run_multi_table_query(client: DbClient, registry: Registry,
                           table_names: list[str], codes: list[str],
                           include_all: bool = False,
                           keep_latest: bool = False,
-                          progress: ProgressFn | None = None) -> dict:
+                          progress: ProgressFn | None = None,
+                          date_epoch: str = "1900-01-01") -> dict:
     """执行多表查找。
+
+    date_epoch：日期字段（TestTime/StartTime/EndTime）格式化用的基准日。
 
     返回：
       {
@@ -66,7 +70,7 @@ def run_multi_table_query(client: DbClient, registry: Registry,
                 if key:
                     index.setdefault(key, []).append(r)
 
-        # 逐码输出，保留输入顺序；未命中输出空行
+        # 逐码输出，保留输入顺序；未命中输出空行；日期字段统一转字符串
         rows: list[list] = []
         other_fields = output_fields[1:]
         for raw in codes:
@@ -78,10 +82,12 @@ def run_multi_table_query(client: DbClient, registry: Registry,
                 rows.append([code] + [""] * len(other_fields))
             elif keep_latest:
                 latest = max(matches, key=lambda r: r.get("TestTime") or "")
-                rows.append([code] + [latest.get(f, "") for f in other_fields])
+                rows.append([code] + [format_cell(f, latest.get(f, ""), date_epoch)
+                                      for f in other_fields])
             else:
                 for r in matches:
-                    rows.append([code] + [r.get(f, "") for f in other_fields])
+                    rows.append([code] + [format_cell(f, r.get(f, ""), date_epoch)
+                                          for f in other_fields])
 
         tables_out.append({"name": table_name, "headers": output_fields, "rows": rows})
 

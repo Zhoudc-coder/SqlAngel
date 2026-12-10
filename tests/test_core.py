@@ -481,6 +481,21 @@ class TestCustomQuery(unittest.TestCase):
             run_custom_query(Client(), "T", "SN", ["值"], ["A"], keep_latest=True,
                              cancel_event=ev)
 
+    def test_datetime_formatted(self):
+        # TestTime 为 datetime 时应被格式化成字符串
+        import datetime as dt
+
+        class Client:
+            def execute(self, sql, params=None):
+                return []
+
+            def fetch_all_columns(self, table, fields, on_rows=None, cancel_event=None):
+                return [{"SN": "A", "值": 9, "TestTime": dt.datetime(2026, 3, 4, 5, 6, 7)}]
+
+        res = run_custom_query(Client(), "T", "SN", ["值", "TestTime"], ["A"],
+                               keep_latest=True)
+        self.assertEqual(res["rows"], [["A", 9, "2026-03-04 05:06:07"]])
+
 
 class TestMultiTable(unittest.TestCase):
     def _registry(self):
@@ -562,6 +577,20 @@ class TestMultiTable(unittest.TestCase):
         t1 = res["tables"][0]
         self.assertEqual(t1["headers"], ["SN", "TestTime", "Result", "业务A"])
         self.assertEqual(t1["rows"], [["M" * 48, "", "", ""]])
+
+    def test_datetime_formatted(self):
+        # TestTime 为 datetime 时应被格式化成字符串（避免导出成 4XXXX.xxx）
+        import datetime as dt
+
+        class Client:
+            def fetch_by_field_in(self, table, field, values, fields, cancel_event=None):
+                return [{"SN": "A1D", "TestTime": dt.datetime(2026, 1, 2, 10, 30, 0),
+                         "Result": "OK", "业务A": "x"}]
+
+        res = run_multi_table_query(Client(), self._registry(), ["T1"], ["A1D"],
+                                    include_all=False, keep_latest=False)
+        t1 = res["tables"][0]
+        self.assertEqual(t1["rows"][0], ["A1D", "2026-01-02 10:30:00", "OK", "x"])
 
 
 if __name__ == "__main__":

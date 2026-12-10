@@ -87,13 +87,20 @@ class MainWindow(QMainWindow):
         header = QFrame()
         header.setObjectName("header")
         hlay = QHBoxLayout(header)
-        hlay.setContentsMargins(24, 12, 24, 12)
+        hlay.setContentsMargins(24, 13, 24, 13)
+        hlay.setSpacing(14)
+
+        logo = QLabel("DB")
+        logo.setObjectName("appLogo")
+        logo.setFixedSize(44, 44)
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hlay.addWidget(logo)
 
         title_box = QVBoxLayout()
         title_box.setSpacing(1)
         title = QLabel("数据直连查询程序")
         title.setObjectName("appTitle")
-        subtitle = QLabel("连接 SQL Server · 时间范围查询 · 分Bin 信息查询")
+        subtitle = QLabel("SQL Server 生产数据查询 · 时间范围 / 多表 / 分Bin / 多码 / 自定义")
         subtitle.setObjectName("appSubtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -123,7 +130,7 @@ class MainWindow(QMainWindow):
     def _card(self, title: str, accent: str,
               header_widgets: list[QWidget] | None = None,
               lead_widgets: list[QWidget] | None = None) -> tuple[QFrame, QVBoxLayout]:
-        """卡片：标题（可选）+ 右侧附加控件在同一行，内容放在下方。
+        """卡片：彩色标题栏 + 白色内容区，模块边界清晰。
 
         lead_widgets : 紧跟标题右侧的控件（与标题保持一定间距，靠左）；
         header_widgets: 最右侧的控件（靠右）。
@@ -131,27 +138,39 @@ class MainWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("card")
         card.setProperty("accent", accent)
-        inner = QVBoxLayout(card)
-        inner.setContentsMargins(16, 12, 16, 14)
-        inner.setSpacing(10)
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
         if title or header_widgets or lead_widgets:
-            header = QHBoxLayout()
-            header.setSpacing(8)
+            head = QFrame()
+            head.setObjectName("cardHead")
+            head.setProperty("accent", accent)
+            header = QHBoxLayout(head)
+            header.setContentsMargins(16, 9, 16, 9)
+            header.setSpacing(9)
             if title:
                 t = QLabel(title)
                 t.setProperty("cardTitle", True)
                 t.setProperty("accent", accent)
                 header.addWidget(t)
             if lead_widgets:
-                header.addSpacing(24)
+                header.addSpacing(20)
                 for w in lead_widgets:
                     header.addWidget(w)
             header.addStretch(1)
             if header_widgets:
                 for w in header_widgets:
                     header.addWidget(w)
-            inner.addLayout(header)
-        return card, inner
+            outer.addWidget(head)
+
+        body = QWidget()
+        body.setObjectName("cardBody")
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(16, 12, 16, 14)
+        body_lay.setSpacing(10)
+        outer.addWidget(body, 1)
+        return card, body_lay
 
     @staticmethod
     def _hint(text: str) -> QLabel:
@@ -162,8 +181,10 @@ class MainWindow(QMainWindow):
 
     def _make_log_progress(self) -> tuple[QPlainTextEdit, QProgressBar]:
         log = QPlainTextEdit()
+        log.setObjectName("logView")
         log.setReadOnly(True)
-        log.setFixedHeight(58)
+        log.setFixedHeight(64)
+        log.setPlaceholderText("日志输出…")
         progress = QProgressBar()
         progress.setVisible(False)
         progress.setTextVisible(True)
@@ -707,7 +728,8 @@ class MainWindow(QMainWindow):
         self._log(self.mt_log, f"开始多表查找：{len(table_names)} 张表，{len(codes)} 个码……")
 
         self._worker = Worker(make_multi_table_task(
-            conn, timeout, self.registry, table_names, codes, include_all, keep_latest))
+            conn, timeout, self.registry, table_names, codes, include_all, keep_latest,
+            date_epoch=self._date_epoch()))
         self._worker.progress.connect(self._on_mt_progress)
         self._worker.finished_ok.connect(self._on_mt_done)
         self._worker.failed.connect(self._on_mt_failed)
@@ -1165,7 +1187,7 @@ class MainWindow(QMainWindow):
 
         self._worker = Worker(make_custom_query_task(
             conn, timeout, table_name, map_field, output_fields, codes, keep_latest,
-            cancel_event=self._custom_cancel_event))
+            cancel_event=self._custom_cancel_event, date_epoch=self._date_epoch()))
         self._worker.progress.connect(self._on_custom_progress)
         self._worker.finished_ok.connect(self._on_custom_done)
         self._worker.failed.connect(self._on_custom_failed)

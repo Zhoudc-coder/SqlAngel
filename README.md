@@ -152,10 +152,10 @@ python app.py
 
 - 数据库里的 `TestTime`/`StartTime`/`EndTime` 是 **datetime 类型**。旧版导出用 xlsxwriter 的
   `write_row` 写 datetime 时，会把它写成“Excel 序列号 + 常规格式”（Excel 里显示成 46464.xxx）。
-  程序现在会在**导出/预览前把 datetime 统一转成 `YYYY-MM-DD HH:MM:SS` 字符串**，Excel 直接显示为日期。
+  程序现在会在**所有模块导出/预览前把 datetime 统一转成 `YYYY-MM-DD HH:MM:SS` 字符串**，Excel 直接显示为日期。
 - 时间范围过滤直接以 **datetime 参数** 与库内 `TestTime` 比较，无隐式类型转换，边界精确。
-- 时间范围查询默认（“有用字段”）会**自动剔除整列全空的废弃字段**（如 `最大值`、`对应角度`），
-  并**过滤掉 SN 为空的无效记录**；勾选“导出全部字段”则保留所有字段（仍不含 `TestData`/`JsonData`）。
+- 时间范围查询默认（“有用字段”）会**自动剔除整列全空的废弃字段**（如 `最大值`、`对应角度`）；
+  勾选“导出全部字段”则保留所有字段（仍不含 `TestData`/`JsonData`），且不丢弃任何数据行。
 
 ## 打包（可选）
 

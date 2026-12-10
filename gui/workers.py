@@ -94,14 +94,14 @@ def make_multi_code_task(conn_cfg: dict, query_timeout: int, codes: list[str],
 def make_custom_query_task(conn_cfg: dict, query_timeout: int, table: str,
                            lookup_field: str, output_fields: list[str],
                            codes: list[str], keep_latest: bool,
-                           cancel_event=None):
+                           cancel_event=None, date_epoch: str = "1900-01-01"):
     def task(progress=None):
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
             return run_custom_query(client, table, lookup_field, output_fields,
                                     codes, keep_latest, progress=progress,
-                                    cancel_event=cancel_event)
+                                    cancel_event=cancel_event, date_epoch=date_epoch)
         finally:
             client.close()
     return task
@@ -116,13 +116,15 @@ def make_import_task(path: str, sn_aliases: dict):
 
 def make_multi_table_task(conn_cfg: dict, query_timeout: int, registry,
                           table_names: list[str], codes: list[str],
-                          include_all: bool, keep_latest: bool):
+                          include_all: bool, keep_latest: bool,
+                          date_epoch: str = "1900-01-01"):
     def task(progress=None):
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
             return run_multi_table_query(client, registry, table_names, codes,
-                                         include_all, keep_latest, progress=progress)
+                                         include_all, keep_latest, progress=progress,
+                                         date_epoch=date_epoch)
         finally:
             client.close()
     return task
