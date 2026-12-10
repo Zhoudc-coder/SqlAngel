@@ -428,15 +428,9 @@ class TestCustomQuery(unittest.TestCase):
                     {"SN": "B", "值": 3, "TestTime": "2026-01-03 10:00:00"},
                 ]
 
-            def fetch_latest_by_sn(self, table, field, value, fields):
-                matches = [r for r in self.rows if str(r.get(field, "")) == str(value)]
-                if not matches:
-                    return None
-                latest = max(matches, key=lambda r: r.get("TestTime", ""))
-                return {f: latest.get(f, "") for f in fields}
-
-            def fetch_all_by_field(self, table, field, value, fields):
-                matches = [r for r in self.rows if str(r.get(field, "")) == str(value)]
+            def fetch_by_field_in(self, table, field, values, fields):
+                value_set = {str(v) for v in values}
+                matches = [r for r in self.rows if str(r.get(field, "")) in value_set]
                 return [{f: r.get(f, "") for f in fields} for r in matches]
         return Client()
 

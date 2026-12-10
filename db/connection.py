@@ -175,6 +175,22 @@ class DbClient:
         sql = f"SELECT {cols} FROM {quote_ident(table)} WHERE {quote_ident(field)} = ?"
         return self.execute(sql, [value])
 
+    def fetch_by_field_in(self, table: str, field: str, values: list[str],
+                          fields: list[str]) -> list[dict[str, Any]]:
+        """按某字段 IN (...) 批量查询，返回全部匹配行。
+
+        用于自定义查询的批量优化：一次查询一批码（而非逐条点查），
+        避免对无索引字段做大量全表扫描。调用方负责把 values 分批（每批 ≤ 1000）。
+        """
+        if not values:
+            return []
+        cols = ", ".join(quote_ident(f) for f in fields)
+        placeholders = ", ".join("?" for _ in values)
+        sql = (f"SELECT {cols} FROM {quote_ident(table)} "
+               f"WHERE {quote_ident(field)} IN ({placeholders})")
+        return self.execute(sql, list(values))
+
+
     def fetch_by_time(self, table: str, fields: list[str], start, end,
                       sn_filter: str | None, limit: int,
                       on_rows: Any = None) -> list[dict[str, Any]]:

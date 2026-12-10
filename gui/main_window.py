@@ -405,6 +405,9 @@ class MainWindow(QMainWindow):
         map_row.addWidget(QLabel("查找字段:"))
         self.custom_lookup_combo = QComboBox()
         map_row.addWidget(self.custom_lookup_combo, 1)
+        map_row.addWidget(QLabel("映射字段:"))
+        self.custom_map_combo = QComboBox()
+        map_row.addWidget(self.custom_map_combo, 1)
         c2.addLayout(map_row)
 
         qf_row = QHBoxLayout()
@@ -776,17 +779,25 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "提示", "请先选择数据表。")
             return
 
-        # 查找字段下拉：可编辑 + 自动补全（支持搜索）
+        # 查找字段：导入文件的标题列（若有导入文件）
         self.custom_lookup_combo.blockSignals(True)
         self.custom_lookup_combo.clear()
-        self.custom_lookup_combo.addItems(fields)
+        if self._custom_file is not None:
+            headers, _ = self._custom_file
+            self.custom_lookup_combo.addItems([str(h) for h in headers if h])
         self.custom_lookup_combo.blockSignals(False)
-        self.custom_lookup_combo.setEditable(True)
+
+        # 映射字段：数据表字段（可编辑 + 自动补全搜索）
+        self.custom_map_combo.blockSignals(True)
+        self.custom_map_combo.clear()
+        self.custom_map_combo.addItems(fields)
+        self.custom_map_combo.blockSignals(False)
+        self.custom_map_combo.setEditable(True)
         completer = QCompleter(fields, self)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completer.setFilterMode(Qt.MatchFlag.MatchContains)
-        self.custom_lookup_combo.setCompleter(completer)
-        self.custom_lookup_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.custom_map_combo.setCompleter(completer)
+        self.custom_map_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
 
         # 查询字段勾选列表
         self.custom_output_list.clear()
@@ -801,13 +812,13 @@ class MainWindow(QMainWindow):
 
     def _on_custom_query(self) -> None:
         table_name = self.custom_table_combo.currentText()
-        lookup_field = self.custom_lookup_combo.currentText().strip()
-        if not lookup_field:
-            QMessageBox.warning(self, "提示", "请先点击「加载列配置」并选择查找字段。")
+        map_field = self.custom_map_combo.currentText().strip()
+        if not map_field:
+            QMessageBox.warning(self, "提示", "请先点击「加载列配置」并选择映射字段。")
             return
         fields = self._custom_fields()
-        if lookup_field not in fields:
-            QMessageBox.warning(self, "提示", f"查找字段“{lookup_field}”不是该表的有效字段，请从下拉列表中选择。")
+        if map_field not in fields:
+            QMessageBox.warning(self, "提示", f"映射字段“{map_field}”不是该表的有效字段，请从下拉列表中选择。")
             return
         output_fields: list[str] = []
         for i in range(self.custom_output_list.count()):
@@ -817,21 +828,20 @@ class MainWindow(QMainWindow):
         if not output_fields:
             QMessageBox.warning(self, "提示", "请至少勾选一个要查询的字段。")
             return
-        # 确定查找码：有导入文件则按“查找字段”匹配文件列，否则用手动输入
-        if self._custom_file is not None:
+
+        # 确定查找码：有导入文件且选择了“查找字段”则用文件对应列，否则用手动输入
+        if self._custom_file is not None and self.custom_lookup_combo.currentText():
             headers, rows = self._custom_file
-            col_idx = find_column_by_header(headers, lookup_field)
+            file_header = self.custom_lookup_combo.currentText()
+            col_idx = find_column_by_header(headers, file_header)
             if col_idx is None:
-                QMessageBox.warning(
-                    self, "提示",
-                    f"导入文件中没有与查找字段“{lookup_field}”同名的列。\n"
-                    f"文件列为：{', '.join(str(h) for h in headers if h)}")
+                QMessageBox.warning(self, "提示", f"未找到文件列“{file_header}”。")
                 return
             codes = [str(r[col_idx]).strip() for r in rows
                      if col_idx < len(r) and r[col_idx] not in (None, "")
                      and str(r[col_idx]).strip()]
             if not codes:
-                QMessageBox.warning(self, "提示", f"文件列“{lookup_field}”中没有数据。")
+                QMessageBox.warning(self, "提示", f"文件列“{file_header}”中没有数据。")
                 return
         else:
             codes = [ln.strip() for ln in self.custom_codes.toPlainText().splitlines() if ln.strip()]
@@ -850,7 +860,7 @@ class MainWindow(QMainWindow):
         self._log(self.custom_log, f"开始自定义查询：{table_name}，共 {len(codes)} 个码……")
 
         self._worker = Worker(make_custom_query_task(
-            conn, timeout, table_name, lookup_field, output_fields, codes, keep_latest))
+            conn, timeout, table_name, map_field, output_fields, codes, keep_latest))
         self._worker.progress.connect(self._on_custom_progress)
         self._worker.finished_ok.connect(self._on_custom_done)
         self._worker.failed.connect(self._on_custom_failed)
