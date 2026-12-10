@@ -13,6 +13,10 @@ class DbError(Exception):
     """数据库错误（连接失败、驱动缺失、SQL 失败等）。"""
 
 
+class CancelledError(DbError):
+    """用户主动取消查询（区别于真正的数据库错误）。"""
+
+
 def quote_ident(name: str) -> str:
     """把字段名/表名包成 SQL Server 的方括号标识符，转义内部右括号。"""
     return "[" + str(name).replace("]", "]]") + "]"
@@ -120,11 +124,12 @@ class DbClient:
             self.close()
 
     def execute(self, sql: str, params: list | tuple | None = None,
-                on_rows: Any = None) -> list[dict[str, Any]]:
+                on_rows: Any = None, cancel_event: Any = None) -> list[dict[str, Any]]:
         """执行 SQL 并返回 dict 行列表。
 
         on_rows: 可选回调，每取满一批（10000 行）后调用一次，参数为累计已取行数，
         用于在大数据量查询时向界面报告“已查询 N 行”的进度。
+        cancel_event: 可选 threading.Event；在取数循环中检测到已置位时抛出 CancelledError。
         """
         conn = self.connection
         cursor = conn.cursor()
@@ -143,15 +148,19 @@ class DbClient:
 
         cols = [d[0] for d in cursor.description]
         rows = []
-        while True:
-            batch = cursor.fetchmany(10000)
-            if not batch:
-                break
-            for raw in batch:
-                rows.append({cols[i]: raw[i] for i in range(len(cols))})
-            if on_rows:
-                on_rows(len(rows))
-        cursor.close()
+        try:
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise CancelledError("查询已取消")
+                batch = cursor.fetchmany(10000)
+                if not batch:
+                    break
+                for raw in batch:
+                    rows.append({cols[i]: raw[i] for i in range(len(cols))})
+                if on_rows:
+                    on_rows(len(rows))
+        finally:
+            cursor.close()
         return rows
 
     # ---- 分Bin / 时间查询专用 ----
@@ -176,7 +185,8 @@ class DbClient:
         return self.execute(sql, [value])
 
     def fetch_by_field_in(self, table: str, field: str, values: list[str],
-                          fields: list[str]) -> list[dict[str, Any]]:
+                          fields: list[str],
+                          cancel_event: Any = None) -> list[dict[str, Any]]:
         """按某字段 IN (...) 批量查询，返回全部匹配行。
 
         用于自定义查询的批量优化：一次查询一批码（而非逐条点查），
@@ -188,17 +198,19 @@ class DbClient:
         placeholders = ", ".join("?" for _ in values)
         sql = (f"SELECT {cols} FROM {quote_ident(table)} "
                f"WHERE {quote_ident(field)} IN ({placeholders})")
-        return self.execute(sql, list(values))
+        return self.execute(sql, list(values), cancel_event=cancel_event)
 
     def fetch_all_columns(self, table: str, fields: list[str],
-                          on_rows: Any = None) -> list[dict[str, Any]]:
+                          on_rows: Any = None,
+                          cancel_event: Any = None) -> list[dict[str, Any]]:
         """读取整张表的指定列（一次全表扫描，用于无索引字段的内存查找）。
 
         on_rows: 可选进度回调，参数为累计已取行数。
+        cancel_event: 可选 threading.Event；置位时中止取数并抛 CancelledError。
         """
         cols = ", ".join(quote_ident(f) for f in fields)
         sql = f"SELECT {cols} FROM {quote_ident(table)}"
-        return self.execute(sql, on_rows=on_rows)
+        return self.execute(sql, on_rows=on_rows, cancel_event=cancel_event)
 
 
     def fetch_by_time(self, table: str, fields: list[str], start, end,
@@ -210,13 +222,13 @@ class DbClient:
         on_rows: 可选进度回调，参数为累计已取行数。
         """
         cols = ", ".join(quote_ident(f) for f in fields)
+        top = f"TOP ({int(limit)}) " if (limit and int(limit) > 0) else ""
         sql = (
-            f"SELECT TOP ({int(limit)}) {cols} FROM {quote_ident(table)} "
+            f"SELECT {top}{cols} FROM {quote_ident(table)} "
             f"WHERE {quote_ident('TestTime')} >= ? AND {quote_ident('TestTime')} <= ?"
         )
         params: list[Any] = [start, end]
-        # 过滤空 SN（与参照程序一致，排除 SN 为 NULL/空串的无效记录）
-        sql += f" AND {quote_ident('SN')} IS NOT NULL AND {quote_ident('SN')} <> ''"
+        # 只做用户可选的 SN 模糊过滤；不做任何行级过滤/去重，保证数据完整
         if sn_filter:
             sql += f" AND {quote_ident('SN')} LIKE ?"
             params.append(sn_filter)

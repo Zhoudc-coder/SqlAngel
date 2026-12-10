@@ -14,7 +14,7 @@
   },
   "app": {
     "output_dir": "",
-    "max_rows": 200000,
+    "max_rows": 0,
     "query_timeout": 600,
     "include_query_code": true,
     "time_query_include_all": false,

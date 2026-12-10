@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -25,12 +26,14 @@ from core.bin_query import detect_code_type, run_bin_query  # noqa: E402
 from core.convert import format_cell, datetime_to_serial, serial_to_datetime  # noqa: E402
 from core.time_query import drop_empty_columns, run_time_query  # noqa: E402
 from core.import_sn import detect_sn_column, extract_sns, read_table_file  # noqa: E402
+from db.connection import CancelledError  # noqa: E402
 from core.multi_code import (  # noqa: E402
     detect_code_type_by_value, detect_code_type_by_header, run_multi_code,
 )
 from core.custom_query import (  # noqa: E402
     detect_input_column, find_column_by_header, run_custom_query,
 )
+from core.multi_table import run_multi_table_query  # noqa: E402
 from core import exporter  # noqa: E402
 from core.registry import get_registry  # noqa: E402
 
@@ -432,12 +435,14 @@ class TestCustomQuery(unittest.TestCase):
                 # 索引检测：indexed=True 时返回字段“SN”有索引
                 return [{"name": "SN"}] if indexed else []
 
-            def fetch_by_field_in(self, table, field, values, fields):
+            def fetch_by_field_in(self, table, field, values, fields,
+                                  cancel_event=None):
                 value_set = {str(v) for v in values}
                 matches = [r for r in self.rows if str(r.get(field, "")) in value_set]
                 return [{f: r.get(f, "") for f in fields} for r in matches]
 
-            def fetch_all_columns(self, table, fields, on_rows=None):
+            def fetch_all_columns(self, table, fields, on_rows=None,
+                                  cancel_event=None):
                 return [{f: r.get(f, "") for f in fields} for r in self.rows]
         return Client()
 
@@ -459,6 +464,104 @@ class TestCustomQuery(unittest.TestCase):
         res = run_custom_query(self._client(indexed=True), "T", "SN", ["值"], ["A", "B"],
                                keep_latest=True)
         self.assertEqual(res["rows"], [["A", 2], ["B", 3]])
+
+    def test_cancel_propagates(self):
+        class Client:
+            def execute(self, sql, params=None):
+                return []
+
+            def fetch_all_columns(self, table, fields, on_rows=None, cancel_event=None):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise CancelledError("查询已取消")
+                return []
+
+        ev = threading.Event()
+        ev.set()
+        with self.assertRaises(CancelledError):
+            run_custom_query(Client(), "T", "SN", ["值"], ["A"], keep_latest=True,
+                             cancel_event=ev)
+
+
+class TestMultiTable(unittest.TestCase):
+    def _registry(self):
+        class Reg:
+            def __init__(self):
+                self.tables = {
+                    "T1": {"name": "T1",
+                           "fields": ["SN", "TestTime", "Result", "业务A", "TestData"],
+                           "business_fields": ["业务A"]},
+                    "T2": {"name": "T2",
+                           "fields": ["SN", "TestTime", "Result", "业务B"],
+                           "business_fields": ["业务B"]},
+                    "T3": {"name": "T3",
+                           "fields": ["SN", "明码", "TestTime", "Result"],
+                           "business_fields": []},
+                }
+
+            def get_table(self, name):
+                return self.tables.get(name)
+
+            def useful_fields(self, table, include_all=False):
+                if include_all:
+                    return [f for f in table["fields"] if f not in ("TestData", "JsonData")]
+                fields = [f for f in ("SN", "TestTime", "Result") if f in table["fields"]]
+                fields += [f for f in table["business_fields"] if f not in fields]
+                return [f for f in fields if f not in ("TestData", "JsonData")]
+        return Reg()
+
+    def _client(self):
+        class Client:
+            def __init__(self):
+                self.rows = {
+                    "T1": [
+                        {"SN": "A1D", "TestTime": "2026-01-01 10:00:00", "Result": "OK1", "业务A": "x"},
+                        {"SN": "A1D", "TestTime": "2026-01-02 10:00:00", "Result": "OK1v2", "业务A": "x2"},
+                        {"SN": "B1D", "TestTime": "2026-01-03 10:00:00", "Result": "OK2", "业务A": "y"},
+                    ],
+                    "T3": [
+                        {"SN": "S1D", "明码": "M" * 48, "TestTime": "2026-01-01 10:00:00", "Result": "OK"},
+                    ],
+                }
+
+            def fetch_by_field_in(self, table, field, values, fields, cancel_event=None):
+                value_set = {str(v) for v in values}
+                matches = [r for r in self.rows.get(table, []) if str(r.get(field, "")) in value_set]
+                return [{f: r.get(f, "") for f in fields} for r in matches]
+        return Client()
+
+    def test_bracket_sn_all(self):
+        res = run_multi_table_query(self._client(), self._registry(), ["T1", "T2"],
+                                    ["A1D", "B1D"], include_all=False, keep_latest=False)
+        self.assertEqual(res["match_field"], "SN")
+        t1 = res["tables"][0]
+        self.assertEqual(t1["name"], "T1")
+        # headers = SN + 有用字段(TestTime/Result/业务A)
+        self.assertEqual(t1["headers"], ["SN", "TestTime", "Result", "业务A"])
+        # A1D 有两条（全部返回），B1D 一条
+        self.assertEqual([r[0] for r in t1["rows"]], ["A1D", "A1D", "B1D"])
+
+    def test_bracket_sn_keep_latest(self):
+        res = run_multi_table_query(self._client(), self._registry(), ["T1"],
+                                    ["A1D", "B1D"], include_all=False, keep_latest=True)
+        t1 = res["tables"][0]
+        # A1D 取最新（Result=OK1v2），B1D 一条
+        self.assertEqual(t1["rows"], [["A1D", "2026-01-02 10:00:00", "OK1v2", "x2"],
+                                      ["B1D", "2026-01-03 10:00:00", "OK2", "y"]])
+
+    def test_not_found_empty_row(self):
+        res = run_multi_table_query(self._client(), self._registry(), ["T1"],
+                                    ["C1D"], include_all=False, keep_latest=False)
+        t1 = res["tables"][0]
+        self.assertEqual(t1["rows"], [["C1D", "", "", ""]])
+
+    def test_always_matches_sn(self):
+        # 统一匹配 SN 字段：48位码也只按 SN 匹配，查不到则输出空行
+        res = run_multi_table_query(self._client(), self._registry(), ["T1"],
+                                    ["M" * 48], include_all=False, keep_latest=False)
+        self.assertEqual(res["match_field"], "SN")
+        t1 = res["tables"][0]
+        self.assertEqual(t1["headers"], ["SN", "TestTime", "Result", "业务A"])
+        self.assertEqual(t1["rows"], [["M" * 48, "", "", ""]])
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ def drop_empty_columns(headers: list[str], rows: list[list]):
 
 def run_time_query(client: DbClient, registry: Registry, table_names: list[str],
                    start, end, sn_filter: str | None,
-                   include_all: bool = False, max_rows: int = 200000,
+                   include_all: bool = False, max_rows: int = 0,
                    date_epoch: str = "1900-01-01",
                    progress: ProgressFn | None = None) -> dict:
     """执行时间范围查询。
@@ -64,11 +64,16 @@ def run_time_query(client: DbClient, registry: Registry, table_names: list[str],
                 if progress:
                     progress(-1, -1, f"{name}：已查询 {n} 行")
 
-            raw = client.fetch_by_time(name, fields, start, end, sn_filter,
-                                       max_rows + 1, on_rows=on_rows)
-            truncated = len(raw) > max_rows
-            if truncated:
-                raw = raw[:max_rows]
+            if max_rows and max_rows > 0:
+                raw = client.fetch_by_time(name, fields, start, end, sn_filter,
+                                           max_rows + 1, on_rows=on_rows)
+                truncated = len(raw) > max_rows
+                if truncated:
+                    raw = raw[:max_rows]
+            else:
+                raw = client.fetch_by_time(name, fields, start, end, sn_filter,
+                                           0, on_rows=on_rows)
+                truncated = False
 
             rows = [[format_cell(f, r.get(f, ""), date_epoch) for f in fields]
                     for r in raw]

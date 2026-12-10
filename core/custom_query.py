@@ -68,7 +68,8 @@ def _build_index(rows: list[dict], lookup_field: str) -> dict[str, list[dict]]:
 def run_custom_query(client: DbClient, table: str, lookup_field: str,
                      output_fields: list[str], codes: list[str],
                      keep_latest: bool = True,
-                     progress: ProgressFn | None = None) -> dict:
+                     progress: ProgressFn | None = None,
+                     cancel_event=None) -> dict:
     """执行自定义查询。
 
     性能策略：
@@ -78,6 +79,7 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
 
     keep_latest=True ：每个输入码取最新一条（按 TestTime 最新）。
     keep_latest=False：返回全部匹配行（一个码可能展开成多行）。
+    cancel_event：可选 threading.Event，置位时中止查询（抛 CancelledError）。
 
     返回 {"headers", "rows", "errors"}；headers = [lookup_field] + output_fields。
     """
@@ -97,7 +99,8 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
         total = len(codes)
         for i in range(0, total, BATCH_SIZE):
             chunk = codes[i:i + BATCH_SIZE]
-            found = client.fetch_by_field_in(table, lookup_field, chunk, load_fields)
+            found = client.fetch_by_field_in(table, lookup_field, chunk, load_fields,
+                                             cancel_event=cancel_event)
             for r in found:
                 key = str(r.get(lookup_field, "")).strip()
                 if key:
@@ -114,7 +117,8 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
             if progress:
                 progress(-1, -1, f"加载 {table}：已读取 {n} 行")
 
-        all_rows = client.fetch_all_columns(table, load_fields, on_rows=on_rows)
+        all_rows = client.fetch_all_columns(table, load_fields, on_rows=on_rows,
+                                            cancel_event=cancel_event)
         if progress:
             progress(-1, -1, "构建内存索引…")
         index = _build_index(all_rows, lookup_field)

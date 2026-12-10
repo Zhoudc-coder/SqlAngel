@@ -8,8 +8,9 @@ from core.bin_query import run_bin_query
 from core.time_query import run_time_query
 from core.multi_code import run_multi_code
 from core.custom_query import run_custom_query
+from core.multi_table import run_multi_table_query
 from core.import_sn import read_table_file
-from db.connection import DbClient
+from db.connection import DbClient, CancelledError
 
 
 class Worker(QThread):
@@ -20,6 +21,7 @@ class Worker(QThread):
     progress = Signal(int, int, str)
     finished_ok = Signal(object)
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, fn, *args, **kwargs):
         super().__init__()
@@ -33,6 +35,8 @@ class Worker(QThread):
             kwargs.setdefault("progress", self._emit_progress)
             result = self._fn(*self._args, **kwargs)
             self.finished_ok.emit(result)
+        except CancelledError:
+            self.cancelled.emit()
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(str(exc))
 
@@ -89,13 +93,15 @@ def make_multi_code_task(conn_cfg: dict, query_timeout: int, codes: list[str],
 
 def make_custom_query_task(conn_cfg: dict, query_timeout: int, table: str,
                            lookup_field: str, output_fields: list[str],
-                           codes: list[str], keep_latest: bool):
+                           codes: list[str], keep_latest: bool,
+                           cancel_event=None):
     def task(progress=None):
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
             return run_custom_query(client, table, lookup_field, output_fields,
-                                    codes, keep_latest, progress=progress)
+                                    codes, keep_latest, progress=progress,
+                                    cancel_event=cancel_event)
         finally:
             client.close()
     return task
@@ -105,4 +111,18 @@ def make_import_task(path: str, sn_aliases: dict):
     """在后台线程读取导入文件，返回 (headers, rows)，避免阻塞界面。"""
     def task(progress=None):
         return read_table_file(path, sn_aliases)
+    return task
+
+
+def make_multi_table_task(conn_cfg: dict, query_timeout: int, registry,
+                          table_names: list[str], codes: list[str],
+                          include_all: bool, keep_latest: bool):
+    def task(progress=None):
+        client = DbClient(conn_cfg, query_timeout)
+        client.connect()
+        try:
+            return run_multi_table_query(client, registry, table_names, codes,
+                                         include_all, keep_latest, progress=progress)
+        finally:
+            client.close()
     return task
