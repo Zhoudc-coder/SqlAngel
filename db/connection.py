@@ -190,6 +190,16 @@ class DbClient:
                f"WHERE {quote_ident(field)} IN ({placeholders})")
         return self.execute(sql, list(values))
 
+    def fetch_all_columns(self, table: str, fields: list[str],
+                          on_rows: Any = None) -> list[dict[str, Any]]:
+        """读取整张表的指定列（一次全表扫描，用于无索引字段的内存查找）。
+
+        on_rows: 可选进度回调，参数为累计已取行数。
+        """
+        cols = ", ".join(quote_ident(f) for f in fields)
+        sql = f"SELECT {cols} FROM {quote_ident(table)}"
+        return self.execute(sql, on_rows=on_rows)
+
 
     def fetch_by_time(self, table: str, fields: list[str], start, end,
                       sn_filter: str | None, limit: int,

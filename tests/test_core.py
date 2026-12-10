@@ -419,7 +419,7 @@ class TestCustomQuery(unittest.TestCase):
         self.assertEqual(find_column_by_header(headers, "sn"), 0)
         self.assertIsNone(find_column_by_header(headers, "不存在"))
 
-    def _client(self):
+    def _client(self, indexed=False):
         class Client:
             def __init__(self):
                 self.rows = [
@@ -428,10 +428,17 @@ class TestCustomQuery(unittest.TestCase):
                     {"SN": "B", "值": 3, "TestTime": "2026-01-03 10:00:00"},
                 ]
 
+            def execute(self, sql, params=None):
+                # 索引检测：indexed=True 时返回字段“SN”有索引
+                return [{"name": "SN"}] if indexed else []
+
             def fetch_by_field_in(self, table, field, values, fields):
                 value_set = {str(v) for v in values}
                 matches = [r for r in self.rows if str(r.get(field, "")) in value_set]
                 return [{f: r.get(f, "") for f in fields} for r in matches]
+
+            def fetch_all_columns(self, table, fields, on_rows=None):
+                return [{f: r.get(f, "") for f in fields} for r in self.rows]
         return Client()
 
     def test_keep_latest(self):
@@ -446,6 +453,12 @@ class TestCustomQuery(unittest.TestCase):
     def test_not_found(self):
         res = run_custom_query(self._client(), "T", "SN", ["值"], ["C"], keep_latest=True)
         self.assertEqual(res["rows"], [["C", ""]])
+
+    def test_indexed_batched(self):
+        # 有索引字段走分批 IN 路径，结果应与无索引一致
+        res = run_custom_query(self._client(indexed=True), "T", "SN", ["值"], ["A", "B"],
+                               keep_latest=True)
+        self.assertEqual(res["rows"], [["A", 2], ["B", 3]])
 
 
 if __name__ == "__main__":

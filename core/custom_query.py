@@ -35,14 +35,46 @@ def find_column_by_header(headers, field_name):
 BATCH_SIZE = 1000
 
 
+def detect_indexed_fields(client: DbClient, table: str) -> set[str]:
+    """返回该表「有索引的字段名」集合（读系统目录，只读方式）。
+
+    查询 sys.indexes / sys.index_columns / sys.columns；失败时返回空集
+    （视为无索引，走“整表加载”路径，结果依然正确）。
+    """
+    try:
+        sql = (
+            "SELECT c.name FROM sys.indexes i "
+            "JOIN sys.index_columns ic ON i.object_id = ic.object_id "
+            "AND i.index_id = ic.index_id "
+            "JOIN sys.columns c ON ic.object_id = c.object_id "
+            "AND ic.column_id = c.column_id "
+            "WHERE i.object_id = OBJECT_ID(?) AND ic.key_ordinal > 0"
+        )
+        rows = client.execute(sql, [f"dbo.{table}"])
+        return {str(r.get("name", "")) for r in rows}
+    except Exception:
+        return set()
+
+
+def _build_index(rows: list[dict], lookup_field: str) -> dict[str, list[dict]]:
+    index: dict[str, list[dict]] = {}
+    for r in rows:
+        key = str(r.get(lookup_field, "")).strip()
+        if key:
+            index.setdefault(key, []).append(r)
+    return index
+
+
 def run_custom_query(client: DbClient, table: str, lookup_field: str,
                      output_fields: list[str], codes: list[str],
                      keep_latest: bool = True,
                      progress: ProgressFn | None = None) -> dict:
     """执行自定义查询。
 
-    优化：分批 IN 批量查询（而非逐条点查）。查找字段常无索引，逐条点查会每码一次全表扫描；
-    改为分批 `WHERE 字段 IN (...)`，把大量扫描合并成少数几次，再在内存中按码匹配。
+    性能策略：
+      - 查找字段「有索引」：分批 IN 批量查询（利用索引，快）；
+      - 查找字段「无索引」：一次把相关列整表读进内存（64GB 内存足够），构建内存索引，
+        之后所有码都是内存查找 —— 全表扫描从“每码一次”变成“总共一次”。
 
     keep_latest=True ：每个输入码取最新一条（按 TestTime 最新）。
     keep_latest=False：返回全部匹配行（一个码可能展开成多行）。
@@ -57,21 +89,37 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
         load_fields.append("TestTime")
     load_fields = list(dict.fromkeys(load_fields))
 
-    # 分批 IN 查询，收集所有匹配行，构建 {码: [行, ...]} 索引
-    index: dict[str, list[dict]] = {}
-    total = len(codes)
-    for i in range(0, total, BATCH_SIZE):
-        chunk = codes[i:i + BATCH_SIZE]
-        found = client.fetch_by_field_in(table, lookup_field, chunk, load_fields)
-        for r in found:
-            key = str(r.get(lookup_field, "")).strip()
-            if key:
-                index.setdefault(key, []).append(r)
-        if progress:
-            progress(min(i + BATCH_SIZE, total), total,
-                     f"批量查询 {min(i + BATCH_SIZE, total)}/{total}")
+    indexed = detect_indexed_fields(client, table)
 
-    # 逐码输出（内存匹配，速度快，不再逐码上报进度）
+    if lookup_field in indexed:
+        # 有索引：分批 IN（快）
+        index: dict[str, list[dict]] = {}
+        total = len(codes)
+        for i in range(0, total, BATCH_SIZE):
+            chunk = codes[i:i + BATCH_SIZE]
+            found = client.fetch_by_field_in(table, lookup_field, chunk, load_fields)
+            for r in found:
+                key = str(r.get(lookup_field, "")).strip()
+                if key:
+                    index.setdefault(key, []).append(r)
+            if progress:
+                progress(min(i + BATCH_SIZE, total), total,
+                         f"批量查询 {min(i + BATCH_SIZE, total)}/{total}")
+    else:
+        # 无索引：一次整表加载相关列，构建内存索引
+        if progress:
+            progress(-1, -1, f"查找字段无索引，正在加载 {table} 相关列…")
+
+        def on_rows(n: int) -> None:
+            if progress:
+                progress(-1, -1, f"加载 {table}：已读取 {n} 行")
+
+        all_rows = client.fetch_all_columns(table, load_fields, on_rows=on_rows)
+        if progress:
+            progress(-1, -1, "构建内存索引…")
+        index = _build_index(all_rows, lookup_field)
+
+    # 逐码输出（内存匹配，速度快）
     rows: list[list] = []
     for raw in codes:
         code = (raw or "").strip()

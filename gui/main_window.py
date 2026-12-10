@@ -867,9 +867,13 @@ class MainWindow(QMainWindow):
         self._worker.start()
 
     def _on_custom_progress(self, cur: int, total: int, msg: str) -> None:
-        self.custom_progress.setRange(0, max(1, total))
-        self.custom_progress.setValue(cur)
-        self.custom_progress.setFormat(f"{msg}（{cur}/{total}）")
+        if total <= 0:
+            self.custom_progress.setRange(0, 0)
+            self.custom_progress.setFormat(msg)
+        else:
+            self.custom_progress.setRange(0, total)
+            self.custom_progress.setValue(cur)
+            self.custom_progress.setFormat(f"{msg}（{cur}/{total}）")
 
     def _on_custom_done(self, result: dict) -> None:
         self.custom_query_btn.setEnabled(True)
