@@ -61,6 +61,7 @@ def _coerce(cfg: dict) -> dict:
 
     as_str(app, "output_dir", "")
     as_int(app, "max_rows", 0)
+    as_str(app, "time_save_dir", "")
     as_int(app, "query_timeout", 600)
     as_bool(app, "include_query_code", True)
     as_bool(app, "time_query_include_all", False)

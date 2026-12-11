@@ -212,6 +212,21 @@ class DbClient:
         sql = f"SELECT {cols} FROM {quote_ident(table)}"
         return self.execute(sql, on_rows=on_rows, cancel_event=cancel_event)
 
+    def count_rows_estimate(self, table: str) -> int:
+        """估算表行数（读 sys.partitions 元数据，O(1)，不扫描数据）。
+
+        仅用于界面进度条显示“已读取 N / 总数”，不影响查询结果。失败返回 0。
+        """
+        try:
+            sql = (
+                "SELECT SUM(p.rows) AS n FROM sys.partitions p "
+                "WHERE p.object_id = OBJECT_ID(?) AND p.index_id IN (0, 1)"
+            )
+            rows = self.execute(sql, [f"dbo.{table}"])
+            return int(rows[0].get("n") or 0) if rows else 0
+        except Exception:  # noqa: BLE001
+            return 0
+
 
     def fetch_by_time(self, table: str, fields: list[str], start, end,
                       sn_filter: str | None, limit: int,

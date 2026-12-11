@@ -53,6 +53,7 @@ class MainWindow(QMainWindow):
         self._custom_file: tuple[list[str], list[list]] | None = None
         self._custom_cancel_event: threading.Event | None = None
         self._mt_result: dict | None = None
+        self._time_save_dir_current: Path | None = None
 
         self.setWindowTitle("数据直连查询程序")
         self.resize(1200, 800)
@@ -197,9 +198,10 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(4, 10, 4, 4)
         lay.setSpacing(10)
 
+        save_dir_name = self._time_save_dir().name
         lay.addWidget(self._banner(
-            "时间范围查询：默认只导出“有用字段”（SN / TestTime / Result + 有数据的业务字段，"
-            "自动剔除全空字段），可切换为导出全部字段（不含 TestData / JsonData）。", "green"))
+            f"时间范围查询：逐张表查询，每查完一张立即保存到「{save_dir_name}_日期时间」文件夹（中断不丢数据）；"
+            "默认只导出有用字段，可切换为全部字段（不含 TestData / JsonData）。", "green"))
 
         # ① 选择数据表（筛选/全选/清空 与标题同一行）
         self.table_filter = QLineEdit()
@@ -632,6 +634,27 @@ class MainWindow(QMainWindow):
 
     def _date_epoch(self) -> str:
         return str(self.config["app"].get("date_epoch", "1900-01-01") or "1900-01-01")
+
+    def _time_save_dir(self) -> Path:
+        """时间范围查询“查完一张立即存一张”的保存目录（不含运行时间戳）。
+
+        优先取 config.json 的 app.time_save_dir；为空则默认“程序目录/多表时间范围查询”。
+        """
+        cfg = str(self.config["app"].get("time_save_dir") or "").strip()
+        if cfg:
+            return Path(cfg)
+        return self.config_path.parent / "多表时间范围查询"
+
+    def _time_save_dir_for_run(self) -> Path:
+        """一次查询运行的保存目录：默认目录名追加时间戳，避免多次运行覆盖同一文件夹。
+
+        若用户在 config.json 里显式配置了 app.time_save_dir，则原样使用（不加时间戳）。
+        """
+        cfg = str(self.config["app"].get("time_save_dir") or "").strip()
+        if cfg:
+            return Path(cfg)
+        ts = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+        return self.config_path.parent / f"多表时间范围查询_{ts}"
 
     # ---------------- 多表查找 ----------------
     def _filter_mt_tables(self, text: str) -> None:
@@ -1277,16 +1300,22 @@ class MainWindow(QMainWindow):
         max_rows = int(self.config["app"].get("max_rows", 0))
         conn = self.config["connection"]
         timeout = int(self.config["app"].get("query_timeout", 600))
+        save_dir = self._time_save_dir_for_run()
+        self._time_save_dir_current = save_dir
+        save_format = self.time_format.currentText()
 
         self.time_query_btn.setEnabled(False)
         self.time_export_btn.setEnabled(False)
         self.time_progress.setVisible(True)
-        self.time_progress.setRange(0, 0)  # 不定总量（行数未知）
-        self._log(self.time_log, f"开始时间范围查询：{len(tables)} 张表……")
+        self.time_progress.setRange(0, max(1, len(tables)))
+        self.time_progress.setValue(0)
+        self._log(self.time_log, f"开始时间范围查询：{len(tables)} 张表，"
+                                 f"逐表保存到：{save_dir}（{save_format}）")
 
         self._worker = Worker(make_time_task(
             conn, timeout, self.registry, tables, start, end, sn_filter,
-            include_all, max_rows, self._date_epoch()))
+            include_all, max_rows, self._date_epoch(),
+            save_dir=str(save_dir), save_format=save_format))
         self._worker.progress.connect(self._on_time_progress)
         self._worker.finished_ok.connect(self._on_time_done)
         self._worker.failed.connect(self._on_time_failed)
@@ -1299,7 +1328,7 @@ class MainWindow(QMainWindow):
         else:
             self.time_progress.setRange(0, total)
             self.time_progress.setValue(cur)
-            self.time_progress.setFormat(f"{msg}  {cur}/{total}")
+            self.time_progress.setFormat(f"{msg}（{cur}/{total}）")
 
     def _on_time_done(self, result: dict) -> None:
         self.time_query_btn.setEnabled(True)
@@ -1323,6 +1352,9 @@ class MainWindow(QMainWindow):
                           f"     已剔除全空字段（{len(dropped)} 个）：{', '.join(dropped)}")
         for err in result["errors"]:
             self._log(self.time_log, f"  ✗ {err['table']}: {err['error']}")
+        if result["tables"]:
+            self._log(self.time_log,
+                      f"已逐表保存到：{self._time_save_dir_current or self._time_save_dir()}")
         self._log(self.time_log, "查询完成。")
         self.time_export_btn.setEnabled(bool(result["tables"]))
         self._on_preview_changed()

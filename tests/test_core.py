@@ -374,6 +374,49 @@ class TestTimeQueryFilter(unittest.TestCase):
         self.assertIsInstance(recorded["end"], dt.datetime)
 
 
+class TestTimeQueryProgress(unittest.TestCase):
+    def _client(self):
+        class Client:
+            def fetch_by_time(self, table, fields, start, end, sn_filter, limit,
+                              on_rows=None):
+                return [{"SN": "A", "TestTime": "2026-01-01 10:00:00", "Result": "OK"}]
+        return Client()
+
+    def test_progress_is_table_count(self):
+        reg = get_registry()
+        calls = []
+
+        def prog(cur, total, msg):
+            calls.append((cur, total))
+
+        run_time_query(self._client(), reg, ["Table_异音测试", "Table_平面度"],
+                       None, None, None, progress=prog)
+        self.assertEqual(calls[-1], (2, 2))  # 2 张表全部完成
+        self.assertIn((0, 2), calls)          # 第一张表开始
+        self.assertIn((1, 2), calls)          # 第一张表完成
+
+    def test_on_table_done_per_table(self):
+        reg = get_registry()
+        saved = []
+
+        run_time_query(self._client(), reg, ["Table_异音测试", "Table_平面度"],
+                       None, None, None,
+                       on_table_done=lambda t: saved.append(t["name"]))
+        self.assertEqual(saved, ["Table_异音测试", "Table_平面度"])
+
+    def test_on_table_done_failure_does_not_break(self):
+        reg = get_registry()
+
+        def boom(_t):
+            raise OSError("disk full")
+
+        res = run_time_query(self._client(), reg, ["Table_异音测试"],
+                             None, None, None, on_table_done=boom)
+        # 保存失败只记录错误，查询结果仍然返回
+        self.assertEqual(len(res["tables"]), 1)
+        self.assertTrue(any("保存失败" in e["error"] for e in res["errors"]))
+
+
 class TestReadTableFile(unittest.TestCase):
     def _write_csv(self, rows):
         import csv as csv_mod

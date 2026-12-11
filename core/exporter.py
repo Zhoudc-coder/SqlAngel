@@ -54,7 +54,10 @@ def safe_filename(name: str) -> str:
 def save_xlsx(path: str | Path, sheets: list[tuple[str, list[str], list[list]]]) -> None:
     """sheets: [(sheet_name, headers, rows), ...]
 
-    xlsx 美化：浅色表头（加粗 + 浅蓝灰底 + 细边框）+ 隔行浅色带，颜色柔和便于对照列。
+    导出美化：
+      - 表头：端正字体（微软雅黑）加粗、粗细适中，柔和蓝色底 + 细边框；
+      - 数据区：隔行淡暖色（浅米黄），便于横向对照，不刺眼；
+      - 冻结首行 + 自动筛选，列宽统一。
     """
     import xlsxwriter  # noqa: PLC0415
 
@@ -63,14 +66,31 @@ def save_xlsx(path: str | Path, sheets: list[tuple[str, list[str], list[list]]])
     workbook = xlsxwriter.Workbook(str(path), {"constant_memory": True})
 
     header_fmt = workbook.add_format({
+        "font_name": "Microsoft YaHei",
+        "font_size": 11,
         "bold": True,
-        "bg_color": "#DDE6F3",      # 浅蓝灰表头底（不刺眼）
+        "font_color": "#1F3556",
+        "bg_color": "#DCE7F5",       # 柔和蓝底
         "border": 1,
-        "border_color": "#C9D3E5",
+        "border_color": "#B9CDE8",
         "align": "left",
         "valign": "vcenter",
     })
-    band_fmt = workbook.add_format({"bg_color": "#F4F7FC"})  # 隔行浅色带
+    # 普通数据行（仅统一字体/颜色，不填底色）
+    body_fmt = workbook.add_format({
+        "font_name": "Microsoft YaHei",
+        "font_size": 10.5,
+        "font_color": "#2B3852",
+        "valign": "vcenter",
+    })
+    # 隔行淡暖色（浅米黄）
+    band_fmt = workbook.add_format({
+        "font_name": "Microsoft YaHei",
+        "font_size": 10.5,
+        "font_color": "#2B3852",
+        "bg_color": "#FDF6E7",
+        "valign": "vcenter",
+    })
 
     used: set[str] = set()
 
@@ -85,17 +105,16 @@ def save_xlsx(path: str | Path, sheets: list[tuple[str, list[str], list[list]]])
 
         ws = workbook.add_worksheet(name)
         ncols = max(1, len(headers))
-        ws.set_column(0, ncols - 1, 16)
+        ws.set_column(0, ncols - 1, 18)
         if headers:
+            ws.set_row(0, 22)
             ws.freeze_panes(1, 0)
             ws.autofilter(0, 0, max(1, len(rows)), ncols - 1)
             ws.write_row(0, 0, headers, header_fmt)
         for i, row in enumerate(rows, start=1):
             values = [_norm(v) for v in row]
-            if i % 2 == 0:
-                ws.write_row(i, 0, values, band_fmt)
-            else:
-                ws.write_row(i, 0, values)
+            fmt = band_fmt if i % 2 == 0 else body_fmt
+            ws.write_row(i, 0, values, fmt)
 
     workbook.close()
 

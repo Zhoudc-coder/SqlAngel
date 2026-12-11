@@ -2,8 +2,11 @@
 """后台线程：把耗时的数据库查询放到 QThread，避免卡住界面。"""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QThread, Signal
 
+from core import exporter
 from core.bin_query import run_bin_query
 from core.time_query import run_time_query
 from core.multi_code import run_multi_code
@@ -59,14 +62,29 @@ def make_bin_task(conn_cfg: dict, query_timeout: int, registry, codes: list[str]
 
 def make_time_task(conn_cfg: dict, query_timeout: int, registry, table_names: list[str],
                    start, end, sn_filter: str | None, include_all: bool,
-                   max_rows: int, date_epoch: str):
+                   max_rows: int, date_epoch: str,
+                   save_dir: str | None = None, save_format: str = "xlsx"):
     def task(progress=None):
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
+            on_done = None
+            if save_dir:
+                def _save_one(item: dict) -> None:
+                    p = Path(save_dir)
+                    p.mkdir(parents=True, exist_ok=True)
+                    fn = exporter.safe_filename(item["name"])
+                    if save_format == "csv":
+                        exporter.save_csv(p / f"{fn}.csv", item["headers"], item["rows"])
+                    else:
+                        exporter.save_xlsx(
+                            p / f"{fn}.xlsx",
+                            [(item["name"], item["headers"], item["rows"])])
+                on_done = _save_one
+
             return run_time_query(client, registry, table_names, start, end, sn_filter,
                                   include_all, max_rows, date_epoch=date_epoch,
-                                  progress=progress)
+                                  progress=progress, on_table_done=on_done)
         finally:
             client.close()
     return task

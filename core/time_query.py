@@ -2,7 +2,6 @@
 """时间范围查询：按 TestTime 区间一次查询多张表。"""
 from __future__ import annotations
 
-import datetime as _dt
 from typing import Any, Callable
 
 from db.connection import DbClient, DbError
@@ -10,6 +9,7 @@ from .convert import format_cell
 from .registry import Registry
 
 ProgressFn = Callable[[int, int, str], None]
+TableDoneFn = Callable[[dict], None]
 
 
 def drop_empty_columns(headers: list[str], rows: list[list]):
@@ -32,14 +32,17 @@ def run_time_query(client: DbClient, registry: Registry, table_names: list[str],
                    start, end, sn_filter: str | None,
                    include_all: bool = False, max_rows: int = 0,
                    date_epoch: str = "1900-01-01",
-                   progress: ProgressFn | None = None) -> dict:
+                   progress: ProgressFn | None = None,
+                   on_table_done: TableDoneFn | None = None) -> dict:
     """执行时间范围查询。
 
     start/end 为 Python datetime，直接作为 datetime 参数与库内 TestTime(datetime) 比较，
     无隐式类型转换，边界精确。
 
-    progress 约定：
-      progress(-1, -1, msg) 表示“不定总量”的行数进度（msg 带“已查询 N 行”）。
+    progress 约定（按“表”推进，便于界面显示 已完成/总表数）：
+      progress(已完成表数, 总表数, msg)。
+
+    on_table_done：每张表查询完成后立即回调（用于“查完一张立即存盘”，中断也不丢数据）。
 
     返回：
       {
@@ -53,16 +56,17 @@ def run_time_query(client: DbClient, registry: Registry, table_names: list[str],
 
     for idx, name in enumerate(table_names):
         if progress:
-            progress(-1, -1, f"正在查询 {name}（第 {idx + 1}/{total} 张表）…")
+            progress(idx, total, f"正在查询 {name}")
         table = registry.get_table(name)
-        if table is None:
-            errors.append({"table": name, "error": "未知表名"})
-            continue
-        fields = registry.useful_fields(table, include_all)
+        item: dict | None = None
         try:
+            if table is None:
+                raise DbError("未知表名")
+            fields = registry.useful_fields(table, include_all)
+
             def on_rows(n: int) -> None:
                 if progress:
-                    progress(-1, -1, f"{name}：已查询 {n} 行")
+                    progress(idx, total, f"正在查询 {name}（已读取 {n} 行）")
 
             if max_rows and max_rows > 0:
                 raw = client.fetch_by_time(name, fields, start, end, sn_filter,
@@ -83,16 +87,26 @@ def run_time_query(client: DbClient, registry: Registry, table_names: list[str],
             if not include_all:
                 headers, rows, dropped = drop_empty_columns(headers, rows)
 
-            results.append({
+            item = {
                 "name": name,
                 "headers": headers,
                 "rows": rows,
                 "truncated": truncated,
                 "dropped": dropped,
-            })
+            }
+            results.append(item)
             if progress:
-                progress(-1, -1, f"{name} 完成，共 {len(rows)} 行")
+                progress(idx + 1, total, f"{name} 完成，共 {len(rows)} 行")
         except DbError as exc:
             errors.append({"table": name, "error": str(exc)})
+            if progress:
+                progress(idx + 1, total, f"{name} 查询失败")
+
+        # 查完一张立即存盘（回调失败不中断整体查询，仅记录错误）
+        if item is not None and on_table_done is not None:
+            try:
+                on_table_done(item)
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"table": name, "error": f"保存失败：{exc}"})
 
     return {"tables": results, "errors": errors}

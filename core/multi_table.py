@@ -44,10 +44,12 @@ def run_multi_table_query(client: DbClient, registry: Registry,
     total_tables = len(table_names)
     for ti, table_name in enumerate(table_names):
         if progress:
-            progress(ti, total_tables, f"查询 {table_name}（{ti + 1}/{total_tables}）")
+            progress(ti, total_tables, f"正在查询 {table_name}")
 
         table = registry.get_table(table_name)
         if table is None:
+            if progress:
+                progress(ti + 1, total_tables, f"{table_name}：未知表名")
             continue
 
         # 输出字段：有用字段或全部字段（均不含 TestData/JsonData）
@@ -90,6 +92,8 @@ def run_multi_table_query(client: DbClient, registry: Registry,
                                           for f in other_fields])
 
         tables_out.append({"name": table_name, "headers": output_fields, "rows": rows})
+        if progress:
+            progress(ti + 1, total_tables, f"{table_name} 完成，共 {len(rows)} 行")
 
     if progress:
         progress(total_tables, total_tables, "查询完成")

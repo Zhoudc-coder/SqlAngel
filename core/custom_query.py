@@ -113,12 +113,21 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
                          f"批量查询 {min(i + BATCH_SIZE, total)}/{total}")
     else:
         # 无索引：一次整表加载相关列，构建内存索引
+        total_rows = 0
+        if hasattr(client, "count_rows_estimate"):
+            total_rows = client.count_rows_estimate(table)
         if progress:
-            progress(-1, -1, f"查找字段无索引，正在加载 {table} 相关列…")
+            if total_rows > 0:
+                progress(0, total_rows, f"查找字段无索引，正在加载 {table}")
+            else:
+                progress(-1, -1, f"查找字段无索引，正在加载 {table} 相关列…")
 
         def on_rows(n: int) -> None:
             if progress:
-                progress(-1, -1, f"加载 {table}：已读取 {n} 行")
+                if total_rows > 0:
+                    progress(n, total_rows, f"加载 {table}")
+                else:
+                    progress(-1, -1, f"加载 {table}：已读取 {n} 行")
 
         all_rows = client.fetch_all_columns(table, load_fields, on_rows=on_rows,
                                             cancel_event=cancel_event)

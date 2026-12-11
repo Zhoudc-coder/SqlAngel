@@ -14,6 +14,7 @@
   connection.connect_timeout     连接超时（秒）
   app.output_dir                 导出目录（留空=程序目录下 output/）
   app.max_rows                   单表最大导出行数（0=不限制）
+  app.time_save_dir              时间范围查询逐表保存目录（留空=程序目录下“多表时间范围查询”）
   app.query_timeout              查询超时（秒）
   app.include_query_code         分Bin汇总是否在最前面加“查询码”列（记录原始输入码）
   app.time_query_include_all     时间范围查询是否导出全部字段（否则只导出有用字段）
@@ -40,6 +41,7 @@ def build_default_config() -> dict:
         "app": {
             "output_dir": "",
             "max_rows": 0,
+            "time_save_dir": "",
             "query_timeout": 600,
             "include_query_code": True,
             "time_query_include_all": False,
