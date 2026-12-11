@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from core import exporter
 from core.import_sn import extract_sns
-from core.multi_code import detect_code_type_by_header
+from core.multi_code import CATEGORY_LABELS, detect_code_type_by_header
 from core.custom_query import find_column_by_header
 from core.registry import Registry
 from .settings_dialog import SettingsDialog
@@ -454,7 +454,7 @@ class MainWindow(QMainWindow):
         lay.setSpacing(10)
 
         lay.addWidget(self._banner(
-            "多码转换：输入 Bracket_SN / CS_SN / 48位SN 任意一类码，自动查出另外两类码。"
+            "多码转换：输入任意一类码，自动查出其他类别的码。支持勾选要查询/输出的码类别，"
             "支持批量粘贴或导入文件（自动识别列）。", "purple"))
 
         card1, c1 = self._card("① 输入码", "blue")
@@ -464,14 +464,41 @@ class MainWindow(QMainWindow):
         self.multi_codes.setFixedHeight(88)
         self.multi_codes.textChanged.connect(self._on_multi_codes_edited)
         c1.addWidget(self.multi_codes)
-        c1.addWidget(self._hint("Bracket_SN=9位D结尾　·　CS_SN=9位7结尾　·　48位SN=48位"))
+        c1.addWidget(self._hint("按长度/结尾字符自动识别码类别（D/7/M/E/C/B/H/9/I 结尾 或 18位 A/B 或 48位）"))
         lay.addWidget(card1)
 
-        card2, c2 = self._card("② 转换选项", "orange")
+        # ② 选择码类别
+        cat_all_btn = QPushButton("全选")
+        cat_all_btn.setObjectName("secondary")
+        cat_all_btn.clicked.connect(lambda: self._set_multi_categories(True))
+        cat_none_btn = QPushButton("清空")
+        cat_none_btn.setObjectName("secondary")
+        cat_none_btn.clicked.connect(lambda: self._set_multi_categories(False))
+        card2, c2 = self._card("② 选择码类别", "green",
+                               header_widgets=[cat_all_btn, cat_none_btn])
+        self.multi_category_list = QListWidget()
+        _default_on = {"Bracket_SN", "CS_SN", "SN48"}
+        for key, label in CATEGORY_LABELS:
+            item = QListWidgetItem(label)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if key in _default_on else Qt.CheckState.Unchecked)
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            self.multi_category_list.addItem(item)
+        self.multi_category_list.setUniformItemSizes(True)
+        row_h = self.multi_category_list.sizeHintForRow(0)
+        if row_h <= 0:
+            row_h = 24
+        self.multi_category_list.setFixedHeight(4 * row_h + 2 * self.multi_category_list.frameWidth())
+        c2.addWidget(self.multi_category_list)
+        lay.addWidget(card2)
+
+        card3, c3 = self._card("③ 转换选项", "orange")
         row = QHBoxLayout()
         row.setSpacing(10)
         self.multi_format = QComboBox()
         self.multi_format.addItems(["xlsx", "csv"])
+        self.multi_include_input = QCheckBox("首列加输入码")
+        self.multi_include_input.setChecked(True)
         self.multi_import_btn = QPushButton("导入查找")
         self.multi_import_btn.setObjectName("secondary")
         self.multi_import_btn.clicked.connect(self._on_multi_import)
@@ -484,19 +511,20 @@ class MainWindow(QMainWindow):
         self.multi_export_btn.clicked.connect(self._on_multi_export)
         row.addWidget(QLabel("导出格式:"))
         row.addWidget(self.multi_format)
+        row.addWidget(self.multi_include_input)
         row.addStretch(1)
         row.addWidget(self.multi_import_btn)
         row.addWidget(self.multi_query_btn)
         row.addWidget(self.multi_export_btn)
-        c2.addLayout(row)
-        lay.addWidget(card2)
+        c3.addLayout(row)
+        lay.addWidget(card3)
 
-        card3, c3 = self._card("③ 转换结果", "teal")
+        card4, c4 = self._card("④ 转换结果", "teal")
         self.multi_table = QTableWidget()
         self.multi_table.setAlternatingRowColors(True)
         self.multi_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        c3.addWidget(self.multi_table)
-        lay.addWidget(card3, 1)
+        c4.addWidget(self.multi_table)
+        lay.addWidget(card4, 1)
 
         self.multi_log, self.multi_progress = self._make_log_progress()
         lay.addWidget(self.multi_progress)
@@ -957,6 +985,19 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
 
     # ---------------- 多码转换 ----------------
+    def _set_multi_categories(self, checked: bool) -> None:
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        for i in range(self.multi_category_list.count()):
+            self.multi_category_list.item(i).setCheckState(state)
+
+    def _selected_multi_categories(self) -> list[str]:
+        keys = []
+        for i in range(self.multi_category_list.count()):
+            item = self.multi_category_list.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                keys.append(item.data(Qt.ItemDataRole.UserRole))
+        return keys
+
     def _on_multi_codes_edited(self) -> None:
         self._multi_forced_type = None
 
@@ -1018,16 +1059,22 @@ class MainWindow(QMainWindow):
         if not codes:
             QMessageBox.warning(self, "提示", "请先输入或导入至少一个码。")
             return
+        selected_categories = self._selected_multi_categories()
+        if not selected_categories:
+            QMessageBox.warning(self, "提示", "请至少勾选一类要查询的码。")
+            return
         conn = self.config["connection"]
         timeout = int(self.config["app"].get("query_timeout", 600))
         forced_type = self._multi_forced_type
+        include_input = self.multi_include_input.isChecked()
         self.multi_query_btn.setEnabled(False)
         self.multi_export_btn.setEnabled(False)
         self.multi_progress.setVisible(True)
         self.multi_progress.setRange(0, len(codes))
         self._log(self.multi_log, f"开始多码转换，共 {len(codes)} 个码……")
 
-        self._worker = Worker(make_multi_code_task(conn, timeout, codes, forced_type))
+        self._worker = Worker(make_multi_code_task(
+            conn, timeout, codes, selected_categories, forced_type, include_input))
         self._worker.progress.connect(self._on_multi_progress)
         self._worker.finished_ok.connect(self._on_multi_done)
         self._worker.failed.connect(self._on_multi_failed)

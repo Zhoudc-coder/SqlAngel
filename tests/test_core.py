@@ -28,7 +28,8 @@ from core.time_query import drop_empty_columns, run_time_query  # noqa: E402
 from core.import_sn import detect_sn_column, extract_sns, read_table_file  # noqa: E402
 from db.connection import CancelledError  # noqa: E402
 from core.multi_code import (  # noqa: E402
-    detect_code_type_by_value, detect_code_type_by_header, run_multi_code,
+    CATEGORY_LABELS, detect_code_type_by_value, detect_code_type_by_header,
+    run_multi_code,
 )
 from core.custom_query import (  # noqa: E402
     detect_input_column, find_column_by_header, run_custom_query,
@@ -303,6 +304,14 @@ class TestMultiCode(unittest.TestCase):
         self.assertEqual(detect_code_type_by_value("ABC00001D"), "Bracket_SN")
         self.assertEqual(detect_code_type_by_value("ABC000017"), "CS_SN")
         self.assertEqual(detect_code_type_by_value("A" * 48), "SN48")
+        self.assertEqual(detect_code_type_by_value("ABC00001M"), "Slider_SN")
+        self.assertEqual(detect_code_type_by_value("ABC00001E"), "Bracket_MD_S_C2177P602__Sn")
+        self.assertEqual(detect_code_type_by_value("ABC00001C"), "Bracket_TB_S_C2177P603__Sn")
+        self.assertEqual(detect_code_type_by_value("ABC00001B"), "Bracket_TB_N_C2177P605__Sn")
+        self.assertEqual(detect_code_type_by_value("ABC00001H"), "Swing_Arm_C2177P614")
+        self.assertEqual(detect_code_type_by_value("ABC000019"), "Arm_Base_C2177P606")
+        self.assertEqual(detect_code_type_by_value("ABC00001I"), "Swing_Arm_Mirror_C2177P615")
+        self.assertEqual(detect_code_type_by_value("1" * 17 + "A"), "Sink_Floor_SN")
         self.assertIsNone(detect_code_type_by_value("ABC"))
         self.assertIsNone(detect_code_type_by_value("ABC00001X"))
 
@@ -310,14 +319,35 @@ class TestMultiCode(unittest.TestCase):
         self.assertEqual(detect_code_type_by_header(["SN", "明码"], self.aliases)[1], "SN48")
         self.assertEqual(detect_code_type_by_header(["CS中支撑_Sn"], self.aliases)[1], "CS_SN")
         self.assertEqual(detect_code_type_by_header(["Bracket"], self.aliases)[1], "Bracket_SN")
+        self.assertEqual(detect_code_type_by_header(["SNB"], self.aliases)[1], "Slider_SN")
         self.assertIsNone(detect_code_type_by_header(["SN"], self.aliases))
 
     def _client(self):
         class Client:
             def __init__(self):
                 self.tables = {
-                    "Table_Bracket绑码": [{"SN": "ABC00001D", "CS中支撑_Sn": "ABC000017"}],
+                    "Table_Bracket绑码": [{
+                        "SN": "ABC00001D", "CS中支撑_Sn": "ABC000017",
+                        "Bracket_MD_S_C2177P602__Sn": "ABC00001E",
+                        "Bracket_TB_S_C2177P603__Sn": "ABC00001C",
+                        "Bracket_TB_N_C2177P605__Sn": "ABC00001B",
+                    }],
                     "Table_搓动码绑码": [{"SN": "ABC00001D", "明码": "M" * 48}],
+                    "Table_CA_CS绑码": [{"SN": "ABC000017", "SNB": "ABC00001M", "SNC": "ABC00002M"}],
+                    "Table_CS模组绑码": [{
+                        "SN": "ABC000017",
+                        "Swing_Arm_C2177P614-2__Sn": "ABC00002H",
+                        "Swing_Arm_C2177P614-1__Sn": "ABC00001H",
+                        "Arm_Base_C2177P606-2__Sn": "ABC000029",
+                        "Arm_Base_C2177P606-1__Sn": "ABC000019",
+                        "Swing_Arm_Mirror_C2177P615-2__Sn": "ABC00002I",
+                        "Swing_Arm_Mirror_C2177P615-1__Sn": "ABC00001I",
+                    }],
+                    "Table_浮板绑码": [{
+                        "SN": "ABC00001D",
+                        "SN_Floor_L": "1" * 17 + "A",
+                        "SN_Floor_R": "2" * 17 + "B",
+                    }],
                 }
 
             def fetch_latest_by_sn(self, table, sn_field, sn_value, fields):
@@ -328,28 +358,78 @@ class TestMultiCode(unittest.TestCase):
         return Client()
 
     def test_convert_bracket(self):
-        res = run_multi_code(self._client(), ["ABC00001D"])
-        self.assertEqual(res["headers"], ["输入码", "Bracket_SN", "CS_SN", "48位SN"])
-        self.assertEqual(res["rows"][0], ["ABC00001D", "ABC00001D", "ABC000017", "M" * 48])
+        res = run_multi_code(self._client(), ["ABC00001D"], ["Bracket_SN", "CS_SN", "SN48"])
+        self.assertEqual(res["headers"], ["输入码", "48位SN", "Bracket_SN", "CS_SN"])
+        self.assertEqual(res["rows"][0], ["ABC00001D", "M" * 48, "ABC00001D", "ABC000017"])
         self.assertEqual(res["errors"], [])
 
     def test_convert_cs(self):
-        res = run_multi_code(self._client(), ["ABC000017"])
-        self.assertEqual(res["rows"][0], ["ABC000017", "ABC00001D", "ABC000017", "M" * 48])
+        res = run_multi_code(self._client(), ["ABC000017"], ["Bracket_SN", "CS_SN", "SN48"])
+        self.assertEqual(res["rows"][0], ["ABC000017", "M" * 48, "ABC00001D", "ABC000017"])
 
     def test_convert_sn48(self):
-        res = run_multi_code(self._client(), ["M" * 48])
-        self.assertEqual(res["rows"][0], ["M" * 48, "ABC00001D", "ABC000017", "M" * 48])
+        res = run_multi_code(self._client(), ["M" * 48], ["Bracket_SN", "CS_SN", "SN48"])
+        self.assertEqual(res["rows"][0], ["M" * 48, "M" * 48, "ABC00001D", "ABC000017"])
 
     def test_convert_bad(self):
-        res = run_multi_code(self._client(), ["BADCODE"])
+        res = run_multi_code(self._client(), ["BADCODE"], ["Bracket_SN", "CS_SN", "SN48"])
         self.assertEqual(len(res["errors"]), 1)
 
     def test_forced_type(self):
-        res = run_multi_code(self._client(), ["ABC00001D"], forced_type="Bracket_SN")
-        self.assertEqual(res["rows"][0][1], "ABC00001D")
-        self.assertEqual(res["rows"][0][2], "ABC000017")
-        self.assertEqual(res["rows"][0][3], "M" * 48)
+        res = run_multi_code(self._client(), ["ABC00001D"], ["Bracket_SN", "CS_SN", "SN48"],
+                             forced_type="Bracket_SN")
+        self.assertEqual(res["rows"][0][1], "M" * 48)
+        self.assertEqual(res["rows"][0][2], "ABC00001D")
+        self.assertEqual(res["rows"][0][3], "ABC000017")
+
+    def test_column_order_and_names(self):
+        all_cats = [k for k, _ in CATEGORY_LABELS]
+        res = run_multi_code(self._client(), ["ABC00001D"], all_cats)
+        self.assertEqual(res["headers"], [
+            "输入码", "48位SN", "Bracket_SN", "CS_SN", "SNB", "SNC",
+            "Bracket_MD_S_C2177P602__Sn", "Bracket_TB_S_C2177P603__Sn", "Bracket_TB_N_C2177P605__Sn",
+            "Swing_Arm_C2177P614-2__Sn", "Arm_Base_C2177P606-2__Sn", "Swing_Arm_Mirror_C2177P615-2__Sn",
+            "Swing_Arm_Mirror_C2177P615-1__Sn", "Arm_Base_C2177P606-1__Sn", "Swing_Arm_C2177P614-1__Sn",
+            "SN_Floor_L", "SN_Floor_R",
+        ])
+        row = res["rows"][0]
+        self.assertEqual(row[1], "M" * 48)
+        self.assertEqual(row[2], "ABC00001D")
+        self.assertEqual(row[3], "ABC000017")
+        self.assertEqual(row[4], "ABC00001M")
+        self.assertEqual(row[5], "ABC00002M")
+        self.assertEqual(row[6], "ABC00001E")
+        self.assertEqual(row[7], "ABC00001C")
+        self.assertEqual(row[8], "ABC00001B")
+        self.assertEqual(row[9], "ABC00002H")
+        self.assertEqual(row[10], "ABC000029")
+        self.assertEqual(row[11], "ABC00002I")
+        self.assertEqual(row[12], "ABC00001I")
+        self.assertEqual(row[13], "ABC000019")
+        self.assertEqual(row[14], "ABC00001H")
+        self.assertEqual(row[15], "1" * 17 + "A")
+        self.assertEqual(row[16], "2" * 17 + "B")
+
+    def test_no_input_code(self):
+        res = run_multi_code(self._client(), ["ABC00001D"], ["Bracket_SN", "CS_SN"],
+                             include_input_code=False)
+        self.assertEqual(res["headers"], ["Bracket_SN", "CS_SN"])
+        self.assertEqual(res["rows"][0], ["ABC00001D", "ABC000017"])
+
+    def test_input_equals_selected(self):
+        res = run_multi_code(self._client(), ["ABC000017"], ["CS_SN", "Bracket_SN"])
+        self.assertEqual(res["headers"], ["输入码", "Bracket_SN", "CS_SN"])
+        self.assertEqual(res["rows"][0], ["ABC000017", "ABC00001D", "ABC000017"])
+
+    def test_swing_arm_not_swapped(self):
+        res = run_multi_code(self._client(), ["ABC00002H"],
+                             ["Swing_Arm_C2177P614", "CS_SN"])
+        self.assertEqual(res["headers"],
+                         ["输入码", "CS_SN", "Swing_Arm_C2177P614-2__Sn", "Swing_Arm_C2177P614-1__Sn"])
+        row = res["rows"][0]
+        self.assertEqual(row[1], "ABC000017")
+        self.assertEqual(row[2], "ABC00002H")
+        self.assertEqual(row[3], "ABC00001H")
 
 
 class TestTimeQueryFilter(unittest.TestCase):

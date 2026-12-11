@@ -98,12 +98,17 @@ def make_test_task(conn_cfg: dict):
 
 
 def make_multi_code_task(conn_cfg: dict, query_timeout: int, codes: list[str],
-                         forced_type: str | None):
+                         selected_categories: list[str],
+                         forced_type: str | None,
+                         include_input_code: bool = True):
     def task(progress=None):
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
-            return run_multi_code(client, codes, forced_type, progress=progress)
+            return run_multi_code(client, codes, selected_categories,
+                                  forced_type=forced_type,
+                                  include_input_code=include_input_code,
+                                  progress=progress)
         finally:
             client.close()
     return task

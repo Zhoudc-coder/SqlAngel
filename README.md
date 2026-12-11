@@ -108,15 +108,29 @@ python app.py
 
 ## 多码转换
 
-三类码及对应表/字段：
+支持在 11 类码之间互相转换（可勾选要查询/输出的类别，48位SN 勾选时排最前）：
 
-| 码类型 | 特征 | 表 / 字段 |
+| 码类别 | 特征 | 表 / 字段 |
 | --- | --- | --- |
-| Bracket_SN | 9 位、字母 `D` 结尾 | `Table_Bracket绑码.SN`、`Table_搓动码绑码.SN` |
-| CS_SN | 9 位、数字 `7` 结尾 | `Table_Bracket绑码.CS中支撑_Sn` |
 | 48位SN | 48 位 | `Table_搓动码绑码.明码` |
+| Bracket_SN | 9 位、`D` 结尾 | `Table_Bracket绑码.SN`、`Table_浮板绑码.SN`、`Table_搓动码绑码.SN` |
+| CS_SN | 9 位、`7` 结尾 | `Table_Bracket绑码.CS中支撑_Sn`、`Table_CA_CS绑码.SN`、`Table_CS模组绑码.SN` |
+| Slider_SN | 9 位、`M` 结尾 | `Table_CA_CS绑码.SNB`、`.SNC` |
+| Bracket_MD_S_C2177P602__Sn | 9 位、`E` 结尾 | `Table_Bracket绑码.Bracket_MD_S_C2177P602__Sn` |
+| Bracket_TB_S_C2177P603__Sn | 9 位、`C` 结尾 | `Table_Bracket绑码.Bracket_TB_S_C2177P603__Sn` |
+| Bracket_TB_N_C2177P605__Sn | 9 位、`B` 结尾 | `Table_Bracket绑码.Bracket_TB_N_C2177P605__Sn` |
+| Swing_Arm_C2177P614 | 9 位、`H` 结尾 | `Table_CS模组绑码.Swing_Arm_C2177P614-2__Sn`、`-1__Sn` |
+| Arm_Base_C2177P606 | 9 位、`9` 结尾 | `Table_CS模组绑码.Arm_Base_C2177P606-2__Sn`、`-1__Sn` |
+| Swing_Arm_Mirror_C2177P615 | 9 位、`I` 结尾 | `Table_CS模组绑码.Swing_Arm_Mirror_C2177P615-2__Sn`、`-1__Sn` |
+| Sink_Floor_SN | 18 位、`A`/`B` 结尾 | `Table_浮板绑码.SN_Floor_L`、`.SN_Floor_R` |
 
-输入任意一类，程序先按**列标题别名**识别类型；识别不到再按**码特征**（长度/结尾字符）判断。
+- 转换流程：输入任意一类 → 在其表里定位该行 → 解析出 `Bracket_SN` + `CS_SN` 两个锚 →
+  用锚到各表查出勾选的各类码。
+- 输入码按**列标题别名**（有标题）或**码特征**（长度/结尾字符）识别类别；一类对应多字段的
+  （如 Swing_Arm -2/-1），会在两个字段里都查一遍来定位。
+- 「首列加输入码」勾选后，第一列为原始输入码。
+- 若输入码的类别恰好被勾选，则对应列直接填输入码（不再查库）；同类多字段严格按字段名区分
+  （-2 只填到 -2 列、-1 只填到 -1 列，不会交换）。
 
 别名可在 `config.json` 的 `app.sn_aliases` 中修改，其中 `SN48` 对应“48位SN（明码/产品序列号）”：
 
