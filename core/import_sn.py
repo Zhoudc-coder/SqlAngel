@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from .multi_code import CATEGORY_ALIASES, detect_code_type_by_value
+
 # 默认别名（config.json 里 app.sn_aliases 可覆盖/扩展）
 DEFAULT_SN_ALIASES = {
     "Bracket_SN": ["Bracket_SN", "bracket sn", "Bracket SN", "Bracket", "bracket",
@@ -29,39 +31,27 @@ def detect_sn_column(headers, sn_aliases=None) -> tuple[int, str, str] | None:
     return None
 
 
-def _looks_like_code(s: str) -> bool:
-    """判断字符串是否像一类码（9位 D/7 结尾，或 48 位）。"""
-    n = len(s)
-    if n == 48:
-        return True
-    if n == 9:
-        return s[-1].upper() in ("D", "7")
-    return False
-
-
 def _detect_has_header(first_row, sn_aliases) -> bool:
     """判断首行是否为表头。
 
     规则：
-      1) 任一元格匹配 SN 别名（Bracket_SN/CS_SN/SN48）→ 表头；
-      2) 第一个非空单元格“像码”→ 数据（无表头）；
+      1) 任一单元格匹配内置或自定义码别名 → 表头；
+      2) 第一个非空单元格符合任一码类特征 → 数据（无表头）；
       3) 其他情况 → 默认视为表头（保持原有行为）。
     """
     cells = [str(c).strip() if c is not None else "" for c in (first_row or [])]
     nonempty = [c for c in cells if c]
 
-    alias_set: set[str] = set()
-    if sn_aliases:
-        for aliases in sn_aliases.values():
-            for a in (aliases or []):
-                alias_set.add(str(a).strip().lower())
-    if alias_set and any(c.lower() in alias_set for c in nonempty):
+    alias_set = {
+        str(alias).strip().lower()
+        for alias_group in (CATEGORY_ALIASES, sn_aliases or {})
+        for aliases in alias_group.values()
+        for alias in aliases or []
+    }
+    if any(c.lower() in alias_set for c in nonempty):
         return True
 
-    if nonempty and _looks_like_code(nonempty[0]):
-        return False
-
-    return True
+    return not nonempty or detect_code_type_by_value(nonempty[0]) is None
 
 
 def read_table_file(path, sn_aliases=None) -> tuple[list[str], list[list]]:
@@ -78,24 +68,31 @@ def read_table_file(path, sn_aliases=None) -> tuple[list[str], list[list]]:
     elif suffix in (".xlsx", ".xlsm"):
         import openpyxl  # noqa: PLC0415
         wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
-        ws = wb.active
-        all_rows = [list(r) for r in ws.iter_rows(values_only=True)]
-        wb.close()
+        try:
+            all_rows = [list(r) for r in wb.active.iter_rows(values_only=True)]
+        finally:
+            wb.close()
     else:
         raise ValueError("不支持的文件格式，请选择 .xlsx 或 .csv 文件")
 
-    if not all_rows:
+    first_nonempty = next(
+        (i for i, row in enumerate(all_rows)
+         if any(cell is not None and str(cell).strip() for cell in row)),
+        None,
+    )
+    if first_nonempty is None:
         raise ValueError("文件为空")
 
-    has_header = _detect_has_header(all_rows[0], sn_aliases)
+    first_row = all_rows[first_nonempty]
+    has_header = _detect_has_header(first_row, sn_aliases)
 
     if has_header:
-        headers = [str(h).strip() if h is not None else "" for h in all_rows[0]]
-        rows = all_rows[1:]
+        headers = [str(h).strip() if h is not None else "" for h in first_row]
+        rows = all_rows[first_nonempty + 1:]
     else:
-        ncols = max(len(r) for r in all_rows)
+        rows = all_rows[first_nonempty:]
+        ncols = max(len(r) for r in rows)
         headers = [f"列{i + 1}" for i in range(ncols)]
-        rows = all_rows
 
     return headers, rows
 

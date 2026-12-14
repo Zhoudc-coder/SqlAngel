@@ -10,9 +10,11 @@
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Callable
 
-from db.connection import DbClient, DbError
+from db.connection import CODE_LOOKUP_SCAN_BATCH_SIZE, DbClient, DbError
 
 ProgressFn = Callable[[int, int, str], None]
 
@@ -151,140 +153,191 @@ def detect_code_type_by_header(headers, sn_aliases=None):
     return None
 
 
-def _resolve_one(client: DbClient, code: str, code_type: str):
-    """把输入码解析成 (Bracket_SN, CS_SN, 匹配字段)。"""
-    table, search_fields = INPUT_CATEGORIES[code_type]
-    fetch_fields = ["SN", "CS中支撑_Sn"] if table == BRACKET_TABLE else ["SN"]
-
-    row = None
-    matched_field = None
-    for f in search_fields:
-        r = client.fetch_latest_by_sn(table, f, code, fetch_fields)
-        if r:
-            row = r
-            matched_field = f
-            break
-    if row is None:
-        raise DbError(f"在 {table} 中未找到该码（{code}）对应的记录。")
-
-    bracket = cs = ""
-    if table == BRACKET_TABLE:
-        bracket = str(row.get("SN") or "")
-        cs = str(row.get("CS中支撑_Sn") or "")
-    elif TABLE_ANCHOR[table] == "bracket":
-        bracket = str(row.get("SN") or "")
-    else:
-        cs = str(row.get("SN") or "")
-
-    # 桥接缺失的锚（通过 Table_Bracket绑码 的 SN <-> CS中支撑_Sn）
-    if bracket and not cs:
-        r = client.fetch_latest_by_sn(BRACKET_TABLE, "SN", bracket, ["CS中支撑_Sn"])
-        cs = str(r.get("CS中支撑_Sn") or "") if r else ""
-    elif cs and not bracket:
-        r = client.fetch_latest_by_sn(BRACKET_TABLE, "CS中支撑_Sn", cs, ["SN"])
-        bracket = str(r.get("SN") or "") if r else ""
-
-    return bracket, cs, matched_field
+@dataclass(slots=True)
+class _Conversion:
+    code: str
+    category: str | None
+    row: list[str]
+    bracket: str = ""
+    cs: str = ""
+    matched_field: str = ""
+    error: str = ""
 
 
-def _query_outputs(client: DbClient, bracket: str, cs: str, selected_categories: set,
-                   input_category=None, input_field=None, input_code=""):
-    """从锚查询所有勾选类别的码，返回 {表头: 值}。
+# (输出列位置, 码类别, 数据表字段)
+OutputField = tuple[int, str, str]
 
-    若输入码类别恰好被勾选，则输入码所在的字段直接用输入码，不重复查库。
-    """
-    # 需要查询的表 → 字段集合（跳过输入码自己的字段）
-    tables_fields: dict[str, set] = {}
-    for _header, category, table, field in OUTPUT_COLUMNS:
-        if category not in selected_categories or table is None:
-            continue
-        if category == input_category and field == input_field:
-            continue
-        tables_fields.setdefault(table, set()).add(field)
-    if "SN48" in selected_categories:
-        if not (input_category == "SN48" and input_field == "明码"):
-            tables_fields.setdefault(CUODONG_TABLE, set()).add("明码")
 
-    row_cache: dict[str, dict] = {}
-    for table, fields in tables_fields.items():
-        anchor_type = TABLE_ANCHOR[table]
-        anchor = bracket if anchor_type == "bracket" else cs
-        if not anchor:
-            row_cache[table] = {}
-            continue
-        row = client.fetch_latest_by_sn(table, "SN", anchor, list(fields))
-        row_cache[table] = row or {}
+def _read_codes(client: DbClient, table: str, field: str, keys: Iterable[str],
+                fields: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
+    batch_lookup = getattr(client, "fetch_latest_code_rows", None)
+    if batch_lookup is not None:
+        return batch_lookup(table, field, keys, fields)
 
-    result: dict[str, str] = {}
-    if "SN48" in selected_categories:
-        if input_category == "SN48" and input_field == "明码":
-            result["48位SN"] = input_code
+    # 兼容已有的单码查询适配器。桌面程序使用 DbClient 的批量接口。
+    rows, errors = {}, {}
+    for key in dict.fromkeys(keys):
+        try:
+            row = client.fetch_latest_by_sn(table, field, key, fields)
+        except DbError as exc:
+            errors[key] = str(exc)
         else:
-            result["48位SN"] = str(row_cache.get(CUODONG_TABLE, {}).get("明码") or "")
-    for header, category, table, field in OUTPUT_COLUMNS:
-        if category not in selected_categories:
+            if row:
+                rows[key] = row
+    return rows, errors
+
+
+def _resolve_inputs(client: DbClient, items: list[_Conversion]) -> None:
+    groups: dict[str, list[_Conversion]] = {}
+    for item in items:
+        if item.category is not None and not item.error:
+            groups.setdefault(item.category, []).append(item)
+
+    for category, pending in groups.items():
+        table, search_fields = INPUT_CATEGORIES[category]
+        fields = ["SN", "CS中支撑_Sn"] if table == BRACKET_TABLE else ["SN"]
+        # 多字段的码沿用固定优先级。只有前一字段未命中的码才查下一字段。
+        for field in search_fields:
+            if not pending:
+                break
+            hits, failures = _read_codes(client, table, field,
+                                         (item.code for item in pending), fields)
+            missing = []
+            for item in pending:
+                if item.code in failures:
+                    item.error = failures[item.code]
+                    continue
+                row = hits.get(item.code)
+                if row is None:
+                    missing.append(item)
+                    continue
+                item.matched_field = field
+                if TABLE_ANCHOR[table] == "bracket":
+                    item.bracket = str(row.get("SN") or "")
+                    if table == BRACKET_TABLE:
+                        item.cs = str(row.get("CS中支撑_Sn") or "")
+                else:
+                    item.cs = str(row.get("SN") or "")
+            pending = missing
+
+        for item in pending:
+            item.error = f"在 {table} 中未找到该码（{item.code}）对应的记录。"
+
+
+def _resolve_brackets(client: DbClient, items: list[_Conversion]) -> None:
+    pending = [item for item in items if not item.error and item.cs and not item.bracket]
+    if not pending:
+        return
+    hits, failures = _read_codes(client, BRACKET_TABLE, "CS中支撑_Sn",
+                                 (item.cs for item in pending), ["SN"])
+    for item in pending:
+        item.error = failures.get(item.cs, "")
+        item.bracket = str(hits.get(item.cs, {}).get("SN") or "")
+
+
+def _fill_table_outputs(client: DbClient, items: list[_Conversion], table: str,
+                        columns: list[OutputField], bridge_cs: bool = False) -> None:
+    # Bracket 表按 SN 取业务字段时，同时补查缺失的 CS 锚。
+    anchor_type = TABLE_ANCHOR[table]
+    targets = []
+    for item in items:
+        if item.error:
             continue
-        if table is None:
-            result[header] = bracket if field == "bracket" else cs
-        elif category == input_category and field == input_field:
-            result[header] = input_code
-        else:
-            result[header] = str(row_cache.get(table, {}).get(field) or "")
-    return result
+        anchor = item.bracket if anchor_type == "bracket" else item.cs
+        needs_fields = any((category, field) != (item.category, item.matched_field)
+                           for _, category, field in columns)
+        if anchor and (needs_fields or (bridge_cs and not item.cs)):
+            targets.append((item, anchor))
+    if not targets:
+        return
+
+    fields = list(dict.fromkeys(field for _, _, field in columns))
+    if bridge_cs and any(not item.cs for item, _ in targets):
+        fields.append("CS中支撑_Sn")
+    hits, failures = _read_codes(client, table, "SN", (key for _, key in targets), fields)
+    for item, key in targets:
+        if key in failures:
+            item.error = failures[key]
+            continue
+        row = hits.get(key, {})
+        if bridge_cs and not item.cs:
+            item.cs = str(row.get("CS中支撑_Sn") or "")
+        for position, category, field in columns:
+            if (category, field) != (item.category, item.matched_field):
+                item.row[position] = str(row.get(field) or "")
 
 
 def run_multi_code(client: DbClient, codes: list[str], selected_categories: list[str],
                    forced_type: str | None = None,
                    include_input_code: bool = True,
                    progress: ProgressFn | None = None) -> dict:
-    """执行多码转换。
+    """批量解析输入和关联锚，按原输入顺序返回转换行和错误。"""
+    selected = set(selected_categories)
+    columns = [column for column in (SN48_COLUMN, *OUTPUT_COLUMNS)
+               if column[1] in selected]
+    headers = (["输入码"] if include_input_code else []) + [column[0] for column in columns]
+    outputs_by_table: dict[str, list[OutputField]] = {}
+    anchor_outputs: list[OutputField] = []
+    needs: set[str] = set()
+    for position, (_, category, table, field) in enumerate(columns, start=int(include_input_code)):
+        if table is None:
+            anchor_outputs.append((position, category, field))
+            needs.add(field)
+        else:
+            outputs_by_table.setdefault(table, []).append((position, category, field))
+            needs.add(TABLE_ANCHOR[table])
 
-    selected_categories: 用户勾选的类别 key 列表。
-    include_input_code: 是否在首列加“输入码”。
-    forced_type: 若由列标题识别出类别则传入（整列同类）；否则逐码按特征识别。
-
-    返回 {"headers", "rows", "errors"}。
-    """
-    sel = set(selected_categories)
-
-    headers: list[str] = []
-    if include_input_code:
-        headers.append("输入码")
-    if "SN48" in sel:
-        headers.append("48位SN")
-    for header, category, _table, _field in OUTPUT_COLUMNS:
-        if category in sel:
-            headers.append(header)
-
-    rows: list[list] = []
-    errors: list[dict] = []
+    rows: list[list[str]] = []
+    errors: list[dict[str, str]] = []
     total = len(codes)
-
-    for idx, raw in enumerate(codes):
-        code = (raw or "").strip()
+    for start in range(0, total, CODE_LOOKUP_SCAN_BATCH_SIZE):
+        batch = codes[start:start + CODE_LOOKUP_SCAN_BATCH_SIZE]
+        end = start + len(batch)
         if progress:
-            progress(idx + 1, total, f"转换 {code}")
-        row_out: list[str] = []
-        try:
+            progress(start, total, f"匹配输入码（第 {start + 1}–{end} 条）")
+        items = []
+        for raw in batch:
+            code = (raw or "").strip()
+            category = forced_type or detect_code_type_by_value(code)
+            item = _Conversion(code, category, [""] * len(headers))
+            if include_input_code:
+                item.row[0] = code
             if not code:
-                raise DbError("空码，跳过。")
-            code_type = forced_type or detect_code_type_by_value(code)
-            if code_type is None:
-                raise DbError(f"无法识别的码类型（{code}）。")
-            bracket, cs, matched_field = _resolve_one(client, code, code_type)
-            values = _query_outputs(client, bracket, cs, sel,
-                                    input_category=code_type,
-                                    input_field=matched_field,
-                                    input_code=code)
-            for header in headers:
-                if header == "输入码":
-                    row_out.append(code)
-                else:
-                    row_out.append(values.get(header, ""))
-        except DbError as exc:
-            errors.append({"code": code, "error": str(exc)})
-            for header in headers:
-                row_out.append(code if header == "输入码" else "")
-        rows.append(row_out)
+                item.error = "空码，跳过。"
+            elif category not in INPUT_CATEGORIES:
+                item.error = f"无法识别的码类型（{code}）。"
+            items.append(item)
+
+        _resolve_inputs(client, items)
+        if "bracket" in needs:
+            if progress:
+                progress(start, total, "查找 Bracket 关联码")
+            _resolve_brackets(client, items)
+        if "cs" in needs or BRACKET_TABLE in outputs_by_table:
+            if progress:
+                progress(start, total, f"查询 {BRACKET_TABLE}")
+            _fill_table_outputs(client, items, BRACKET_TABLE,
+                                outputs_by_table.get(BRACKET_TABLE, []), "cs" in needs)
+        for table, table_columns in outputs_by_table.items():
+            if table != BRACKET_TABLE:
+                if progress:
+                    progress(start, total, f"查询 {table}")
+                _fill_table_outputs(client, items, table, table_columns)
+
+        for item in items:
+            if item.error:
+                errors.append({"code": item.code, "error": item.error})
+                item.row[int(include_input_code):] = [""] * len(columns)
+            else:
+                for position, _, anchor in anchor_outputs:
+                    item.row[position] = item.bracket if anchor == "bracket" else item.cs
+                for position, (_, category, table, field) in enumerate(
+                    columns, start=int(include_input_code)
+                ):
+                    if table is not None and (category, field) == (item.category, item.matched_field):
+                        item.row[position] = item.code
+            rows.append(item.row)
+        if progress:
+            progress(end, total, "已完成本批转换")
 
     return {"headers": headers, "rows": rows, "errors": errors}

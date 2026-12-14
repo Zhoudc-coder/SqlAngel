@@ -107,6 +107,9 @@ def run_time_query(client: DbClient, registry: Registry, table_names: list[str],
             try:
                 on_table_done(item)
             except Exception as exc:  # noqa: BLE001
+                item["saved"] = False
                 errors.append({"table": name, "error": f"保存失败：{exc}"})
+            else:
+                item["saved"] = True
 
     return {"tables": results, "errors": errors}

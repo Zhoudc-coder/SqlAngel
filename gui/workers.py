@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from time import perf_counter
 
 from PySide6.QtCore import QThread, Signal
 
@@ -13,7 +14,9 @@ from core.multi_code import run_multi_code
 from core.custom_query import run_custom_query
 from core.multi_table import run_multi_table_query
 from core.import_sn import read_table_file
-from db.connection import DbClient, CancelledError
+from db.connection import DbClient, CancelledError, check_cancelled
+
+ExportSheets = list[tuple[str, list[str], list[list]]]
 
 
 class Worker(QThread):
@@ -102,13 +105,16 @@ def make_multi_code_task(conn_cfg: dict, query_timeout: int, codes: list[str],
                          forced_type: str | None,
                          include_input_code: bool = True):
     def task(progress=None):
+        started = perf_counter()
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
-            return run_multi_code(client, codes, selected_categories,
-                                  forced_type=forced_type,
-                                  include_input_code=include_input_code,
-                                  progress=progress)
+            result = run_multi_code(client, codes, selected_categories,
+                                    forced_type=forced_type,
+                                    include_input_code=include_input_code,
+                                    progress=progress)
+            result["elapsed_seconds"] = perf_counter() - started
+            return result
         finally:
             client.close()
     return task
@@ -119,6 +125,7 @@ def make_custom_query_task(conn_cfg: dict, query_timeout: int, table: str,
                            codes: list[str], keep_latest: bool,
                            cancel_event=None, date_epoch: str = "1900-01-01"):
     def task(progress=None):
+        check_cancelled(cancel_event)
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
@@ -134,6 +141,17 @@ def make_import_task(path: str, sn_aliases: dict):
     """在后台线程读取导入文件，返回 (headers, rows)，避免阻塞界面。"""
     def task(progress=None):
         return read_table_file(path, sn_aliases)
+    return task
+
+
+def make_export_task(jobs: list[tuple[Path, ExportSheets]], fmt: str):
+    def task(progress=None):
+        for path, sheets in jobs:
+            if fmt == "csv":
+                _, headers, rows = sheets[0]
+                exporter.save_csv(path, headers, rows)
+            else:
+                exporter.save_xlsx(path, sheets)
     return task
 
 

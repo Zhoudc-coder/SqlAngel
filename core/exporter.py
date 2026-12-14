@@ -9,8 +9,13 @@ from __future__ import annotations
 import csv
 import datetime as _dt
 import decimal
+from contextlib import contextmanager
+from itertools import islice
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
+
+XLSX_MAX_DATA_ROWS = 1_048_575  # 每个工作表预留一行表头
 
 
 def _norm(v: Any) -> Any:
@@ -40,8 +45,20 @@ def _csv_value(v: Any) -> str:
 def sanitize_sheet_name(name: str) -> str:
     for ch in "\\/?*[]:":
         name = name.replace(ch, "_")
-    name = name[:31].strip()
+    name = name[:31].strip().strip("'").strip()
+    if name.casefold() == "history":
+        return "History_"
     return name or "Sheet"
+
+
+def _claim_sheet_name(base: str, used: set[str], part: int = 1) -> str:
+    while True:
+        suffix = "" if part == 1 else f"({part})"
+        name = base[:31 - len(suffix)] + suffix
+        if name.casefold() not in used:
+            used.add(name.casefold())
+            return name
+        part += 1
 
 
 def safe_filename(name: str) -> str:
@@ -51,6 +68,16 @@ def safe_filename(name: str) -> str:
     return name.strip() or "table"
 
 
+@contextmanager
+def _export_target(path: Path):
+    """写完后再替换目标文件，避免失败时留下不完整文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".export-", dir=path.parent) as directory:
+        temp_path = Path(directory) / path.name
+        yield temp_path
+        temp_path.replace(path)
+
+
 def save_xlsx(path: str | Path, sheets: list[tuple[str, list[str], list[list]]]) -> None:
     """sheets: [(sheet_name, headers, rows), ...]
 
@@ -58,13 +85,21 @@ def save_xlsx(path: str | Path, sheets: list[tuple[str, list[str], list[list]]])
       - 表头：端正字体（微软雅黑）加粗、粗细适中，柔和蓝色底 + 细边框；
       - 数据区：隔行淡暖色（浅米黄），便于横向对照，不刺眼；
       - 冻结首行 + 自动筛选，列宽统一。
+      - 超出单个工作表容量时按原顺序续写，每个工作表重复表头。
     """
     import xlsxwriter  # noqa: PLC0415
 
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    workbook = xlsxwriter.Workbook(str(path), {"constant_memory": True})
+    options = {
+        "constant_memory": True,
+        "strings_to_formulas": False,
+        "strings_to_urls": False,
+    }
+    with _export_target(Path(path)) as target:
+        with xlsxwriter.Workbook(str(target), options) as workbook:
+            _write_sheets(workbook, sheets)
 
+
+def _write_sheets(workbook, sheets: list[tuple[str, list[str], list[list]]]) -> None:
     header_fmt = workbook.add_format({
         "font_name": "Microsoft YaHei",
         "font_size": 11,
@@ -93,36 +128,33 @@ def save_xlsx(path: str | Path, sheets: list[tuple[str, list[str], list[list]]])
     })
 
     used: set[str] = set()
-
-    for sheet_name, headers, rows in sheets:
-        base = sanitize_sheet_name(sheet_name)
-        name = base
-        k = 2
-        while name in used:
-            name = f"{base[:28]}({k})"
-            k += 1
-        used.add(name)
-
-        ws = workbook.add_worksheet(name)
+    first_names = [_claim_sheet_name(sanitize_sheet_name(name), used)
+                   for name, _, _ in sheets]
+    for first_name, (_, headers, rows) in zip(first_names, sheets):
+        row_iter = iter(rows)
         ncols = max(1, len(headers))
-        ws.set_column(0, ncols - 1, 18)
-        if headers:
-            ws.set_row(0, 22)
-            ws.freeze_panes(1, 0)
-            ws.autofilter(0, 0, max(1, len(rows)), ncols - 1)
-            ws.write_row(0, 0, headers, header_fmt)
-        for i, row in enumerate(rows, start=1):
-            values = [_norm(v) for v in row]
-            fmt = band_fmt if i % 2 == 0 else body_fmt
-            ws.write_row(i, 0, values, fmt)
-
-    workbook.close()
+        offsets = range(0, max(1, len(rows)), XLSX_MAX_DATA_ROWS)
+        for part, offset in enumerate(offsets, start=1):
+            name = first_name if part == 1 else _claim_sheet_name(first_name, used, part)
+            ws = workbook.add_worksheet(name)
+            ws.set_column(0, ncols - 1, 18)
+            count = min(len(rows) - offset, XLSX_MAX_DATA_ROWS)
+            if headers:
+                ws.set_row(0, 22)
+                ws.freeze_panes(1, 0)
+                ws.autofilter(0, 0, max(1, count), ncols - 1)
+                if ws.write_row(0, 0, headers, header_fmt) != 0:
+                    raise ValueError(f"工作表 {name} 的表头超出 Excel 限制。")
+            for i, row in enumerate(islice(row_iter, count), start=1):
+                fmt = band_fmt if i % 2 == 0 else body_fmt
+                if ws.write_row(i, 0, [_norm(v) for v in row], fmt) != 0:
+                    raise ValueError(
+                        f"工作表 {name} 的第 {i + 1} 行超出 Excel 限制，请改用 CSV 导出。")
 
 
 def save_csv(path: str | Path, headers: list[str], rows: list[list]) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8-sig", newline="") as f:
+    with _export_target(Path(path)) as target, target.open(
+            "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(headers)
         for row in rows:

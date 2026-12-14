@@ -6,7 +6,7 @@ import datetime as _dt
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QDateTime
+from PySide6.QtCore import Qt, QDateTime, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDateTimeEdit,
@@ -23,7 +23,7 @@ from core.custom_query import find_column_by_header
 from core.registry import Registry
 from .settings_dialog import SettingsDialog
 from .workers import (
-    Worker, make_bin_task, make_custom_query_task, make_import_task,
+    ExportSheets, Worker, make_bin_task, make_custom_query_task, make_export_task, make_import_task,
     make_multi_code_task, make_multi_table_task, make_time_task,
 )
 
@@ -43,14 +43,15 @@ class MainWindow(QMainWindow):
         self.output_dir = output_dir
         self.registry = registry
 
-        self._worker: Worker | None = None
-        self._import_worker: Worker | None = None
+        self._workers: set[Worker] = set()
+        self._export_context: dict[Worker, tuple[QPushButton, QPushButton, QPlainTextEdit, Path]] = {}
         self._bin_result: dict | None = None
         self._time_result: dict | None = None
         self._multi_result: dict | None = None
         self._multi_forced_type: str | None = None
         self._custom_result: dict | None = None
         self._custom_file: tuple[list[str], list[list]] | None = None
+        self._custom_loaded_table: str | None = None
         self._custom_cancel_event: threading.Event | None = None
         self._mt_result: dict | None = None
         self._time_save_dir_current: Path | None = None
@@ -248,6 +249,7 @@ class MainWindow(QMainWindow):
                             QLabel("结束:"), self.time_end, self.sn_filter])
 
         self.time_include_all = QCheckBox("导出全部字段")
+        self.time_include_all.setChecked(self.config["app"].get("time_query_include_all", False))
         self.time_format = QComboBox()
         self.time_format.addItems(["xlsx", "csv"])
         self.time_query_btn = QPushButton("开始查询")
@@ -294,7 +296,7 @@ class MainWindow(QMainWindow):
         lay.setSpacing(10)
 
         lay.addWidget(self._banner(
-            "多表查找：输入 Bracket_SN / CS_SN / 48位SN 任意一类码，在勾选的多张表中按主键批量查询，"
+            "多表查找：将输入码与勾选表的 SN 字段直接匹配，"
             "每张表结果可分开或合并导出。支持批量粘贴或导入文件（有/无标题行均可）。", "purple"))
 
         # ① 选择数据表
@@ -327,11 +329,10 @@ class MainWindow(QMainWindow):
         # ② 输入码
         card2, c2 = self._card("② 输入码", "blue")
         self.mt_codes = QPlainTextEdit()
-        self.mt_codes.setPlaceholderText(
-            "每行一个码，例如：\nXXXX1234D（9位 D结尾）\nXXXX12347（9位 7结尾）\n48位SN（共48位）")
+        self.mt_codes.setPlaceholderText("每行输入一个数据表 SN 字段中的值")
         self.mt_codes.setFixedHeight(88)
         c2.addWidget(self.mt_codes)
-        c2.addWidget(self._hint("Bracket_SN=9位D结尾 · CS_SN=9位7结尾 · 48位SN=48位"))
+        c2.addWidget(self._hint("48位SN与部件码之间的转换请使用「多码转换」。"))
         lay.addWidget(card2)
 
         # ③ 查询选项
@@ -635,6 +636,45 @@ class MainWindow(QMainWindow):
             return path + suffix
         return path
 
+    def _start_worker(self, worker: Worker) -> None:
+        self._workers.add(worker)
+        worker.finished.connect(self._release_worker)
+        worker.start()
+
+    @Slot()
+    def _release_worker(self) -> None:
+        worker = self.sender()
+        self._workers.discard(worker)
+        worker.deleteLater()
+
+    def _start_export(self, jobs: list[tuple[Path, ExportSheets]], fmt: str, target: Path,
+                      export_button: QPushButton, query_button: QPushButton,
+                      log: QPlainTextEdit) -> None:
+        export_button.setEnabled(False)
+        query_button.setEnabled(False)
+        self._log(log, f"正在导出到：{target}")
+        worker = Worker(make_export_task(jobs, fmt))
+        self._export_context[worker] = (export_button, query_button, log, target)
+        worker.finished_ok.connect(self._on_export_done)
+        worker.failed.connect(self._on_export_failed)
+        self._start_worker(worker)
+
+    @Slot(object)
+    def _on_export_done(self, _result) -> None:
+        export_button, query_button, log, target = self._export_context.pop(self.sender())
+        export_button.setEnabled(True)
+        query_button.setEnabled(True)
+        self._log(log, f"已导出：{target}")
+        QMessageBox.information(self, "导出完成", f"已导出到：\n{target}")
+
+    @Slot(str)
+    def _on_export_failed(self, msg: str) -> None:
+        export_button, query_button, log, _ = self._export_context.pop(self.sender())
+        export_button.setEnabled(True)
+        query_button.setEnabled(True)
+        self._log(log, f"导出失败：{msg}")
+        QMessageBox.critical(self, "导出失败", msg)
+
     def _fill_table(self, table: QTableWidget, headers: list[str],
                     rows: list[list], cap: int = PREVIEW_ROW_CAP,
                     log: QPlainTextEdit | None = None) -> None:
@@ -716,11 +756,11 @@ class MainWindow(QMainWindow):
         if not path:
             return
         self.mt_import_btn.setEnabled(False)
-        self._import_worker = Worker(make_import_task(
+        worker = Worker(make_import_task(
             path, self.config["app"].get("sn_aliases", {})))
-        self._import_worker.finished_ok.connect(self._on_mt_import_done)
-        self._import_worker.failed.connect(self._on_mt_import_failed)
-        self._import_worker.start()
+        worker.finished_ok.connect(self._on_mt_import_done)
+        worker.failed.connect(self._on_mt_import_failed)
+        self._start_worker(worker)
 
     def _on_mt_import_done(self, result) -> None:
         self.mt_import_btn.setEnabled(True)
@@ -778,13 +818,13 @@ class MainWindow(QMainWindow):
         self.mt_progress.setRange(0, len(table_names))
         self._log(self.mt_log, f"开始多表查找：{len(table_names)} 张表，{len(codes)} 个码……")
 
-        self._worker = Worker(make_multi_table_task(
+        worker = Worker(make_multi_table_task(
             conn, timeout, self.registry, table_names, codes, include_all, keep_latest,
             date_epoch=self._date_epoch()))
-        self._worker.progress.connect(self._on_mt_progress)
-        self._worker.finished_ok.connect(self._on_mt_done)
-        self._worker.failed.connect(self._on_mt_failed)
-        self._worker.start()
+        worker.progress.connect(self._on_mt_progress)
+        worker.finished_ok.connect(self._on_mt_done)
+        worker.failed.connect(self._on_mt_failed)
+        self._start_worker(worker)
 
     def _on_mt_progress(self, cur: int, total: int, msg: str) -> None:
         if total <= 0:
@@ -846,30 +886,17 @@ class MainWindow(QMainWindow):
                 self, "导出结果", default, "Excel 文件 (*.xlsx)")
             if not path:
                 return
-            path = self._ensure_suffix(path, ".xlsx")
-            exporter.save_xlsx(path, [(t["name"], t["headers"], t["rows"]) for t in tables])
-            out = str(path)
-        elif fmt == "xlsx":
-            folder = QFileDialog.getExistingDirectory(self, "选择保存文件夹", str(self.output_dir))
-            if not folder:
-                return
-            folder = Path(folder)
-            for t in tables:
-                p = folder / f"{exporter.safe_filename(t['name'])}_{ts}.xlsx"
-                exporter.save_xlsx(p, [(t["name"], t["headers"], t["rows"])])
-            out = str(folder)
+            target = Path(self._ensure_suffix(path, ".xlsx"))
+            jobs = [(target, [(t["name"], t["headers"], t["rows"]) for t in tables])]
         else:
             folder = QFileDialog.getExistingDirectory(self, "选择保存文件夹", str(self.output_dir))
             if not folder:
                 return
-            folder = Path(folder)
-            for t in tables:
-                p = folder / f"{exporter.safe_filename(t['name'])}_{ts}.csv"
-                exporter.save_csv(p, t["headers"], t["rows"])
-            out = str(folder)
+            target = Path(folder)
+            jobs = [(target / f"{exporter.safe_filename(t['name'])}_{ts}.{fmt}",
+                     [(t["name"], t["headers"], t["rows"])]) for t in tables]
 
-        self._log(self.mt_log, f"已导出：{out}")
-        QMessageBox.information(self, "导出完成", f"已导出到：\n{out}")
+        self._start_export(jobs, fmt, target, self.mt_export_btn, self.mt_query_btn, self.mt_log)
 
     # ---------------- 设置 ----------------
     def _open_settings(self) -> None:
@@ -888,11 +915,11 @@ class MainWindow(QMainWindow):
         if not path:
             return
         self.bin_import_btn.setEnabled(False)
-        self._import_worker = Worker(make_import_task(
+        worker = Worker(make_import_task(
             path, self.config["app"].get("sn_aliases", {})))
-        self._import_worker.finished_ok.connect(self._on_bin_import_done)
-        self._import_worker.failed.connect(self._on_bin_import_failed)
-        self._import_worker.start()
+        worker.finished_ok.connect(self._on_bin_import_done)
+        worker.failed.connect(self._on_bin_import_failed)
+        self._start_worker(worker)
 
     def _on_bin_import_done(self, result) -> None:
         self.bin_import_btn.setEnabled(True)
@@ -931,12 +958,12 @@ class MainWindow(QMainWindow):
         self.bin_progress.setRange(0, len(codes))
         self._log(self.bin_log, f"开始分Bin查询，共 {len(codes)} 个码……")
 
-        self._worker = Worker(make_bin_task(
+        worker = Worker(make_bin_task(
             conn, timeout, self.registry, codes, include_code, self._date_epoch()))
-        self._worker.progress.connect(self._on_bin_progress)
-        self._worker.finished_ok.connect(self._on_bin_done)
-        self._worker.failed.connect(self._on_bin_failed)
-        self._worker.start()
+        worker.progress.connect(self._on_bin_progress)
+        worker.finished_ok.connect(self._on_bin_done)
+        worker.failed.connect(self._on_bin_failed)
+        self._start_worker(worker)
 
     def _on_bin_progress(self, cur: int, total: int, msg: str) -> None:
         self.bin_progress.setRange(0, max(1, total))
@@ -967,22 +994,13 @@ class MainWindow(QMainWindow):
         headers = self._bin_result["headers"]
         rows = self._bin_result["rows"]
         default = str(self.output_dir / f"分Bin信息_{_ts()}.{fmt}")
-        if fmt == "xlsx":
-            path, _ = QFileDialog.getSaveFileName(
-                self, "导出汇总文件", default, "Excel 文件 (*.xlsx)")
-            if not path:
-                return
-            path = self._ensure_suffix(path, ".xlsx")
-            exporter.save_xlsx(path, [("分Bin信息", headers, rows)])
-        else:
-            path, _ = QFileDialog.getSaveFileName(
-                self, "导出汇总文件", default, "CSV 文件 (*.csv)")
-            if not path:
-                return
-            path = self._ensure_suffix(path, ".csv")
-            exporter.save_csv(path, headers, rows)
-        self._log(self.bin_log, f"已导出：{path}")
-        QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
+        file_filter = "Excel 文件 (*.xlsx)" if fmt == "xlsx" else "CSV 文件 (*.csv)"
+        path, _ = QFileDialog.getSaveFileName(self, "导出汇总文件", default, file_filter)
+        if not path:
+            return
+        target = Path(self._ensure_suffix(path, f".{fmt}"))
+        self._start_export([(target, [("分Bin信息", headers, rows)])], fmt, target,
+                           self.bin_export_btn, self.bin_query_btn, self.bin_log)
 
     # ---------------- 多码转换 ----------------
     def _set_multi_categories(self, checked: bool) -> None:
@@ -1007,11 +1025,11 @@ class MainWindow(QMainWindow):
         if not path:
             return
         self.multi_import_btn.setEnabled(False)
-        self._import_worker = Worker(make_import_task(
+        worker = Worker(make_import_task(
             path, self.config["app"].get("sn_aliases", {})))
-        self._import_worker.finished_ok.connect(self._on_multi_import_done)
-        self._import_worker.failed.connect(self._on_multi_import_failed)
-        self._import_worker.start()
+        worker.finished_ok.connect(self._on_multi_import_done)
+        worker.failed.connect(self._on_multi_import_failed)
+        self._start_worker(worker)
 
     def _on_multi_import_done(self, result) -> None:
         self.multi_import_btn.setEnabled(True)
@@ -1073,12 +1091,12 @@ class MainWindow(QMainWindow):
         self.multi_progress.setRange(0, len(codes))
         self._log(self.multi_log, f"开始多码转换，共 {len(codes)} 个码……")
 
-        self._worker = Worker(make_multi_code_task(
+        worker = Worker(make_multi_code_task(
             conn, timeout, codes, selected_categories, forced_type, include_input))
-        self._worker.progress.connect(self._on_multi_progress)
-        self._worker.finished_ok.connect(self._on_multi_done)
-        self._worker.failed.connect(self._on_multi_failed)
-        self._worker.start()
+        worker.progress.connect(self._on_multi_progress)
+        worker.finished_ok.connect(self._on_multi_done)
+        worker.failed.connect(self._on_multi_failed)
+        self._start_worker(worker)
 
     def _on_multi_progress(self, cur: int, total: int, msg: str) -> None:
         self.multi_progress.setRange(0, max(1, total))
@@ -1093,8 +1111,16 @@ class MainWindow(QMainWindow):
                          log=self.multi_log)
         ok = len(result["rows"]) - len(result["errors"])
         self._log(self.multi_log, f"转换完成：成功 {ok} 行，失败 {len(result['errors'])} 行。")
-        for err in result["errors"]:
-            self._log(self.multi_log, f"  ✗ {err['code']}: {err['error']}")
+        elapsed = result.get("elapsed_seconds", 0)
+        if elapsed > 0:
+            rate = len(result["rows"]) / elapsed
+            self._log(self.multi_log, f"查询与转换耗时 {elapsed:.1f} 秒，处理速度 {rate:.1f} 个/秒。")
+        errors = result["errors"]
+        if errors:
+            details = "\n".join(f"  ✗ {e['code']}: {e['error']}" for e in errors[:100])
+            self._log(self.multi_log, details)
+            if len(errors) > 100:
+                self._log(self.multi_log, f"日志显示前 100 条失败明细，共 {len(errors)} 条。")
         self.multi_export_btn.setEnabled(True)
 
     def _on_multi_failed(self, msg: str) -> None:
@@ -1110,22 +1136,13 @@ class MainWindow(QMainWindow):
         headers = self._multi_result["headers"]
         rows = self._multi_result["rows"]
         default = str(self.output_dir / f"多码转换_{_ts()}.{fmt}")
-        if fmt == "xlsx":
-            path, _ = QFileDialog.getSaveFileName(
-                self, "导出结果", default, "Excel 文件 (*.xlsx)")
-            if not path:
-                return
-            path = self._ensure_suffix(path, ".xlsx")
-            exporter.save_xlsx(path, [("多码转换", headers, rows)])
-        else:
-            path, _ = QFileDialog.getSaveFileName(
-                self, "导出结果", default, "CSV 文件 (*.csv)")
-            if not path:
-                return
-            path = self._ensure_suffix(path, ".csv")
-            exporter.save_csv(path, headers, rows)
-        self._log(self.multi_log, f"已导出：{path}")
-        QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
+        file_filter = "Excel 文件 (*.xlsx)" if fmt == "xlsx" else "CSV 文件 (*.csv)"
+        path, _ = QFileDialog.getSaveFileName(self, "导出结果", default, file_filter)
+        if not path:
+            return
+        target = Path(self._ensure_suffix(path, f".{fmt}"))
+        self._start_export([(target, [("多码转换", headers, rows)])], fmt, target,
+                           self.multi_export_btn, self.multi_query_btn, self.multi_log)
 
     # ---------------- 自定义查询 ----------------
     def _custom_fields(self) -> list[str]:
@@ -1138,16 +1155,17 @@ class MainWindow(QMainWindow):
         if not path:
             return
         self.custom_import_btn.setEnabled(False)
-        self._import_worker = Worker(make_import_task(
+        worker = Worker(make_import_task(
             path, self.config["app"].get("sn_aliases", {})))
-        self._import_worker.finished_ok.connect(self._on_custom_import_done)
-        self._import_worker.failed.connect(self._on_custom_import_failed)
-        self._import_worker.start()
+        worker.finished_ok.connect(self._on_custom_import_done)
+        worker.failed.connect(self._on_custom_import_failed)
+        self._start_worker(worker)
 
     def _on_custom_import_done(self, result) -> None:
         self.custom_import_btn.setEnabled(True)
         headers, rows = result
         self._custom_file = (headers, rows)
+        self._custom_loaded_table = None
         ncols = len(headers)
         nrows = len(rows)
         msg = (f"已导入文件（{ncols} 列 × {nrows} 行）。\n"
@@ -1201,11 +1219,15 @@ class MainWindow(QMainWindow):
             item.setCheckState(Qt.CheckState.Unchecked)
             self.custom_output_list.addItem(item)
         self.custom_output_filter.clear()
+        self._custom_loaded_table = table_name
 
         self._log(self.custom_log, f"已加载 {table_name} 的 {len(fields)} 个字段。")
 
     def _on_custom_query(self) -> None:
         table_name = self.custom_table_combo.currentText()
+        if table_name != self._custom_loaded_table:
+            QMessageBox.warning(self, "提示", "请为当前数据表和导入文件重新加载列配置。")
+            return
         map_field = self.custom_map_combo.currentText().strip()
         if not map_field:
             QMessageBox.warning(self, "提示", "请先点击「加载列配置」并选择映射字段。")
@@ -1255,14 +1277,14 @@ class MainWindow(QMainWindow):
         self.custom_progress.setRange(0, len(codes))
         self._log(self.custom_log, f"开始自定义查询：{table_name}，共 {len(codes)} 个码……")
 
-        self._worker = Worker(make_custom_query_task(
+        worker = Worker(make_custom_query_task(
             conn, timeout, table_name, map_field, output_fields, codes, keep_latest,
             cancel_event=self._custom_cancel_event, date_epoch=self._date_epoch()))
-        self._worker.progress.connect(self._on_custom_progress)
-        self._worker.finished_ok.connect(self._on_custom_done)
-        self._worker.failed.connect(self._on_custom_failed)
-        self._worker.cancelled.connect(self._on_custom_cancelled)
-        self._worker.start()
+        worker.progress.connect(self._on_custom_progress)
+        worker.finished_ok.connect(self._on_custom_done)
+        worker.failed.connect(self._on_custom_failed)
+        worker.cancelled.connect(self._on_custom_cancelled)
+        self._start_worker(worker)
 
     def _on_custom_progress(self, cur: int, total: int, msg: str) -> None:
         if total <= 0:
@@ -1310,18 +1332,18 @@ class MainWindow(QMainWindow):
         headers = self._custom_result["headers"]
         rows = self._custom_result["rows"]
         default = str(self.output_dir / f"自定义查询_{_ts()}.xlsx")
-        path, _ = QFileDialog.getSaveFileName(
+        path, selected_filter = QFileDialog.getSaveFileName(
             self, "导出结果", default, "Excel 文件 (*.xlsx);;CSV 文件 (*.csv)")
         if not path:
             return
-        lower = path.lower()
-        if lower.endswith(".csv"):
-            exporter.save_csv(path, headers, rows)
+        existing_suffix = Path(path).suffix.lower()
+        suffix = ".csv" if existing_suffix == ".csv" or "*.csv" in selected_filter else ".xlsx"
+        if suffix == ".csv" and existing_suffix == ".xlsx":
+            target = Path(path).with_suffix(suffix)
         else:
-            path = self._ensure_suffix(path, ".xlsx")
-            exporter.save_xlsx(path, [("自定义查询", headers, rows)])
-        self._log(self.custom_log, f"已导出：{path}")
-        QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
+            target = Path(self._ensure_suffix(path, suffix))
+        self._start_export([(target, [("自定义查询", headers, rows)])], suffix[1:], target,
+                           self.custom_export_btn, self.custom_query_btn, self.custom_log)
 
     # ---------------- 时间范围查询 ----------------
     def _selected_tables(self) -> list[str]:
@@ -1359,14 +1381,14 @@ class MainWindow(QMainWindow):
         self._log(self.time_log, f"开始时间范围查询：{len(tables)} 张表，"
                                  f"逐表保存到：{save_dir}（{save_format}）")
 
-        self._worker = Worker(make_time_task(
+        worker = Worker(make_time_task(
             conn, timeout, self.registry, tables, start, end, sn_filter,
             include_all, max_rows, self._date_epoch(),
             save_dir=str(save_dir), save_format=save_format))
-        self._worker.progress.connect(self._on_time_progress)
-        self._worker.finished_ok.connect(self._on_time_done)
-        self._worker.failed.connect(self._on_time_failed)
-        self._worker.start()
+        worker.progress.connect(self._on_time_progress)
+        worker.finished_ok.connect(self._on_time_done)
+        worker.failed.connect(self._on_time_failed)
+        self._start_worker(worker)
 
     def _on_time_progress(self, cur: int, total: int, msg: str) -> None:
         if total <= 0:
@@ -1399,12 +1421,16 @@ class MainWindow(QMainWindow):
                           f"     已剔除全空字段（{len(dropped)} 个）：{', '.join(dropped)}")
         for err in result["errors"]:
             self._log(self.time_log, f"  ✗ {err['table']}: {err['error']}")
-        if result["tables"]:
+        saved_count = sum(t.get("saved", False) for t in result["tables"])
+        if saved_count:
             self._log(self.time_log,
-                      f"已逐表保存到：{self._time_save_dir_current or self._time_save_dir()}")
+                      f"已保存 {saved_count} 张表到：{self._time_save_dir_current or self._time_save_dir()}")
         self._log(self.time_log, "查询完成。")
         self.time_export_btn.setEnabled(bool(result["tables"]))
-        self._on_preview_changed()
+        if result["tables"]:
+            self._on_preview_changed()
+        else:
+            self._fill_time_table([], [])
 
     def _on_time_failed(self, msg: str) -> None:
         self.time_query_btn.setEnabled(True)
@@ -1440,41 +1466,28 @@ class MainWindow(QMainWindow):
         tables = self._time_result["tables"]
         fmt = self.time_format.currentText()
         ts = _ts()
-        if fmt == "xlsx":
-            if len(tables) == 1:
-                t = tables[0]
-                default = str(self.output_dir / f"{exporter.safe_filename(t['name'])}_{ts}.xlsx")
-                path, _ = QFileDialog.getSaveFileName(
-                    self, "导出结果", default, "Excel 文件 (*.xlsx)")
-                if not path:
-                    return
-                path = self._ensure_suffix(path, ".xlsx")
-                exporter.save_xlsx(path, [(t["name"], t["headers"], t["rows"])])
-            else:
-                # 多表：每张表各存成一个独立的 xlsx 文件
-                folder = QFileDialog.getExistingDirectory(
-                    self, "选择保存文件夹", str(self.output_dir))
-                if not folder:
-                    return
-                folder = Path(folder)
-                for t in tables:
-                    p = folder / f"{exporter.safe_filename(t['name'])}_{ts}.xlsx"
-                    exporter.save_xlsx(p, [(t["name"], t["headers"], t["rows"])])
-                path = str(folder)
+        if fmt == "xlsx" and len(tables) == 1:
+            t = tables[0]
+            default = str(self.output_dir / f"{exporter.safe_filename(t['name'])}_{ts}.xlsx")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出结果", default, "Excel 文件 (*.xlsx)")
+            if not path:
+                return
+            target = Path(self._ensure_suffix(path, ".xlsx"))
+            jobs = [(target, [(t["name"], t["headers"], t["rows"])])]
         else:
             folder = QFileDialog.getExistingDirectory(self, "选择保存文件夹", str(self.output_dir))
             if not folder:
                 return
-            folder = Path(folder)
-            for t in tables:
-                p = folder / f"{exporter.safe_filename(t['name'])}.csv"
-                exporter.save_csv(p, t["headers"], t["rows"])
-            path = str(folder)
-        self._log(self.time_log, f"已导出：{path}")
-        QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
+            target = Path(folder)
+            name_suffix = f"_{ts}.xlsx" if fmt == "xlsx" else ".csv"
+            jobs = [(target / f"{exporter.safe_filename(t['name'])}{name_suffix}",
+                     [(t["name"], t["headers"], t["rows"])]) for t in tables]
+        self._start_export(jobs, fmt, target, self.time_export_btn, self.time_query_btn, self.time_log)
 
     def closeEvent(self, event) -> None:  # noqa: N802
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.requestInterruption()
-            self._worker.wait(3000)
+        if any(worker.isRunning() for worker in self._workers):
+            event.ignore()
+            QMessageBox.information(self, "任务进行中", "请等待当前查询、导入或导出完成后再关闭程序。")
+            return
         super().closeEvent(event)

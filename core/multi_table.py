@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Callable
 
 from db.connection import DbClient
-from .convert import format_cell
+from .convert import format_cell, test_time_sort_key
 from .registry import Registry
 
 ProgressFn = Callable[[int, int, str], None]
@@ -40,6 +40,9 @@ def run_multi_table_query(client: DbClient, registry: Registry,
     """
     match_field = MATCH_FIELD
 
+    # 只去掉 SQL 参数中的重复码，输出仍按原始输入顺序逐条展开。
+    lookup_codes = [code for code in dict.fromkeys((raw or "").strip() for raw in codes)
+                    if code]
     tables_out: list[dict] = []
     total_tables = len(table_names)
     for ti, table_name in enumerate(table_names):
@@ -64,11 +67,12 @@ def run_multi_table_query(client: DbClient, registry: Registry,
 
         # 分批 IN 查询，构建 {码: [行...]} 内存索引
         index: dict[str, list[dict]] = {}
-        for i in range(0, len(codes), BATCH_SIZE):
-            chunk = codes[i:i + BATCH_SIZE]
+        for i in range(0, len(lookup_codes), BATCH_SIZE):
+            chunk = lookup_codes[i:i + BATCH_SIZE]
             found = client.fetch_by_field_in(table_name, match_field, chunk, load_fields)
             for r in found:
-                key = str(r.get(match_field, "")).strip()
+                value = r.get(match_field)
+                key = "" if value is None else str(value).strip()
                 if key:
                     index.setdefault(key, []).append(r)
 
@@ -83,7 +87,7 @@ def run_multi_table_query(client: DbClient, registry: Registry,
             if not matches:
                 rows.append([code] + [""] * len(other_fields))
             elif keep_latest:
-                latest = max(matches, key=lambda r: r.get("TestTime") or "")
+                latest = max(matches, key=test_time_sort_key)
                 rows.append([code] + [format_cell(f, latest.get(f, ""), date_epoch)
                                       for f in other_fields])
             else:

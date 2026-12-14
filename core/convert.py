@@ -32,6 +32,14 @@ def datetime_to_serial(dt: _dt.datetime, epoch: str = DEFAULT_EPOCH) -> float:
     return (dt - _epoch_dt(epoch)).total_seconds() / 86400.0
 
 
+def test_time_sort_key(row: dict) -> tuple[bool, object]:
+    """最新记录优先选有时间的行，并用原值比较以保留时间精度。"""
+    value = row.get("TestTime")
+    if value is None or value == "":
+        return False, ""
+    return True, value
+
+
 def format_cell(field_name: str, value, epoch: str = DEFAULT_EPOCH):
     """把日期字段的值转成 "YYYY-MM-DD HH:MM:SS"；非日期字段原样返回。"""
     if field_name not in DATETIME_FIELDS or value is None or value == "":

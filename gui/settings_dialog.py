@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
@@ -156,16 +156,26 @@ class SettingsDialog(QDialog):
         self.accept()
 
     def _on_test(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             return
         cfg = self._collect()
         self.test_btn.setEnabled(False)
         self.test_label.setText("正在连接……")
         self.test_label.setStyleSheet("color: #8A94A6;")
-        self._worker = Worker(make_test_task(cfg["connection"]))
+        self.buttons.setEnabled(False)
+        self._worker = Worker(make_test_task(dict(cfg["connection"])))
         self._worker.finished_ok.connect(self._on_test_done)
         self._worker.failed.connect(self._on_test_failed)
+        self._worker.finished.connect(self._on_test_finished)
         self._worker.start()
+
+    @Slot()
+    def _on_test_finished(self) -> None:
+        worker = self._worker
+        self._worker = None
+        worker.deleteLater()
+        self.buttons.setEnabled(True)
+        self.test_btn.setEnabled(True)
 
     def _on_detect_drivers(self) -> None:
         from db.connection import DbError, list_odbc_drivers
@@ -193,8 +203,8 @@ class SettingsDialog(QDialog):
         QMessageBox.information(
             self, "检测完成", f"检测到 {len(drivers)} 个驱动：\n" + "\n".join(drivers))
 
+    @Slot(object)
     def _on_test_done(self, result) -> None:
-        self.test_btn.setEnabled(True)
         ok, msg = result
         if ok:
             self.test_label.setText("连接成功")
@@ -204,11 +214,21 @@ class SettingsDialog(QDialog):
             self.test_label.setStyleSheet("color: #E15B64;")
             QMessageBox.critical(self, "连接失败", msg)
 
+    @Slot(str)
     def _on_test_failed(self, msg: str) -> None:
-        self.test_btn.setEnabled(True)
         self.test_label.setText("连接失败")
         self.test_label.setStyleSheet("color: #E15B64;")
         QMessageBox.critical(self, "连接失败", msg)
 
     def result_config(self) -> dict:
         return getattr(self, "_result_config", self._cfg)
+
+    def done(self, result: int) -> None:
+        if self._worker is None:
+            super().done(result)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if self._worker is not None:
+            event.ignore()
+            return
+        super().closeEvent(event)

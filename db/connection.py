@@ -6,7 +6,14 @@ pyodbc 在 import 本模块时不做顶层导入，而是在真正连接时导�
 """
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import Iterable
 from typing import Any
+
+
+CODE_LOOKUP_BATCH_SIZE = 800
+CODE_LOOKUP_SCAN_BATCH_SIZE = 50_000
 
 
 class DbError(Exception):
@@ -17,9 +24,64 @@ class CancelledError(DbError):
     """用户主动取消查询（区别于真正的数据库错误）。"""
 
 
+def check_cancelled(cancel_event: Any = None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise CancelledError("查询已取消")
+
+
 def quote_ident(name: str) -> str:
     """把字段名/表名包成 SQL Server 的方括号标识符，转义内部右括号。"""
     return "[" + str(name).replace("]", "]]") + "]"
+
+
+def _latest_code_query(table: str, field: str, fields: list[str], keys: list[str], *,
+                       indexed: bool, use_json: bool, collation: str,
+                       data_type: str) -> tuple[str, list[str]]:
+    """为一批输入键生成只读的按键取最新查询。"""
+    target = quote_ident(table)
+    columns = ", ".join(quote_ident(f) for f in fields)
+    qualified_columns = ", ".join(f"t.{quote_ident(f)}" for f in fields)
+    # 仅对短码做安全限宽。ASCII 输入可用 varchar，避免把 varchar 索引列转成 Unicode。
+    if data_type in ("varchar", "char") and all(k.isascii() and len(k) <= 128 for k in keys):
+        key_type = "varchar(128)"
+    elif all(len(k) <= 64 for k in keys):
+        key_type = "nvarchar(128)"
+    else:
+        key_type = "nvarchar(max)"
+
+    input_key = "k.[code]"
+    if use_json:
+        key_source = (
+            "(SELECT CONVERT(int, [key]) AS [ordinal], [value] AS [code] "
+            "FROM OPENJSON(CONVERT(nvarchar(max), ?))) AS k"
+        )
+        input_key = f"CONVERT({key_type}, {input_key})"
+        params = [json.dumps(keys, ensure_ascii=True, separators=(",", ":"))]
+    else:
+        # 派生表中的每个码只占用一个 ODBC 参数，输入位置由程序生成。
+        values = ", ".join(f"({i}, CONVERT({key_type}, ?))" for i in range(len(keys)))
+        key_source = f"(VALUES {values}) AS k([ordinal], [code])"
+        params = keys
+    if collation:
+        input_key += f" COLLATE {collation}"
+    match = f"t.{quote_ident(field)} = {input_key}"
+    order = "t.[TestTime] DESC"
+    if indexed or len(keys) == 1:
+        sql = (
+            f"SELECT k.[ordinal] AS [_lookup_ordinal], hit.* FROM {key_source} "
+            f"CROSS APPLY (SELECT TOP (1) {qualified_columns} FROM {target} AS t "
+            f"WHERE {match} ORDER BY {order}) AS hit"
+        )
+    else:
+        # 无索引时对整批键做哈希连接，避免给每个键关联执行一次表扫描。
+        sql = (
+            f"SELECT [_lookup_ordinal], {columns} FROM ("
+            f"SELECT k.[ordinal] AS [_lookup_ordinal], {qualified_columns}, "
+            f"ROW_NUMBER() OVER (PARTITION BY k.[ordinal] ORDER BY {order}) AS [_lookup_rank] "
+            f"FROM {key_source} INNER HASH JOIN {target} AS t ON {match}"
+            ") AS ranked WHERE [_lookup_rank] = 1"
+        )
+    return sql, params
 
 
 def build_connection_string(conn: dict, mask_password: bool = False) -> str:
@@ -79,18 +141,22 @@ class DbClient:
 
     def __init__(self, conn_cfg: dict, query_timeout: int = 600):
         self._conn_cfg = conn_cfg
-        self._query_timeout = query_timeout
+        self._query_timeout = max(0, int(query_timeout))
         self._conn = None
         self._pyodbc = None
+        self._code_key_info: dict[tuple[str, str], dict] = {}
 
     def connect(self) -> None:
+        if self._conn is not None:
+            return
         pyodbc = _import_pyodbc()
         conn_str = build_connection_string(self._conn_cfg)
         timeout = int(self._conn_cfg.get("connect_timeout", 15) or 15)
         try:
             self._conn = pyodbc.connect(conn_str, timeout=timeout)
+            self._conn.timeout = self._query_timeout
         except Exception as exc:  # noqa: BLE001 - 需给用户友好中文提示
-            self._conn = None
+            self.close()
             masked = build_connection_string(self._conn_cfg, mask_password=True)
             raise DbError(
                 f"连接失败：{exc}\n"
@@ -99,6 +165,7 @@ class DbClient:
         self._pyodbc = pyodbc
 
     def close(self) -> None:
+        self._code_key_info.clear()
         if self._conn is not None:
             try:
                 self._conn.close()
@@ -131,37 +198,43 @@ class DbClient:
         用于在大数据量查询时向界面报告“已查询 N 行”的进度。
         cancel_event: 可选 threading.Event；在取数循环中检测到已置位时抛出 CancelledError。
         """
+        check_cancelled(cancel_event)
         conn = self.connection
-        cursor = conn.cursor()
+        check_cancelled(cancel_event)
+        cursor = None
         try:
+            cursor = conn.cursor()
             if params:
                 cursor.execute(sql, list(params))
             else:
                 cursor.execute(sql)
-        except Exception as exc:  # noqa: BLE001
-            cursor.close()
-            raise DbError(f"SQL 执行失败：{exc}\n语句：{sql}") from exc
+            check_cancelled(cancel_event)
+            if cursor.description is None:
+                return []
 
-        if cursor.description is None:
-            cursor.close()
-            return []
-
-        cols = [d[0] for d in cursor.description]
-        rows = []
-        try:
+            cols = [d[0] for d in cursor.description]
+            rows = []
             while True:
-                if cancel_event is not None and cancel_event.is_set():
-                    raise CancelledError("查询已取消")
+                check_cancelled(cancel_event)
                 batch = cursor.fetchmany(10000)
+                check_cancelled(cancel_event)
                 if not batch:
                     break
                 for raw in batch:
                     rows.append({cols[i]: raw[i] for i in range(len(cols))})
                 if on_rows:
                     on_rows(len(rows))
+            return rows
+        except CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise DbError(f"SQL 执行失败：{exc}\n语句：{sql}") from exc
         finally:
-            cursor.close()
-        return rows
+            if cursor is not None:
+                try:
+                    cursor.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     # ---- 分Bin / 时间查询专用 ----
 
@@ -176,6 +249,70 @@ class DbClient:
         )
         rows = self.execute(sql, [sn_value])
         return rows[0] if rows else None
+
+    def _get_code_key_info(self, table: str, field: str) -> dict:
+        """读取查找列的类型、排序规则和可用于等值匹配的索引首列。"""
+        cache_key = (table, field)
+        if cache_key not in self._code_key_info:
+            sql = (
+                "SELECT TYPE_NAME(c.system_type_id) AS data_type, c.collation_name, "
+                "(SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID()) "
+                "AS compatibility_level, CASE WHEN EXISTS ("
+                "SELECT 1 FROM sys.indexes AS i JOIN sys.index_columns AS ic "
+                "ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
+                "WHERE i.object_id = c.object_id AND ic.column_id = c.column_id "
+                "AND ic.key_ordinal = 1 AND i.type IN (1, 2) AND i.has_filter = 0 "
+                "AND i.is_disabled = 0 AND i.is_hypothetical = 0"
+                ") THEN 1 ELSE 0 END AS indexed "
+                "FROM sys.columns AS c WHERE c.object_id = OBJECT_ID(?) AND c.name = ?"
+            )
+            try:
+                rows = self.execute(sql, [quote_ident(table), field])
+            except DbError:
+                rows = []
+            self._code_key_info[cache_key] = rows[0] if rows else {}
+        return self._code_key_info[cache_key]
+
+    def fetch_latest_code_rows(
+        self, table: str, field: str, keys: Iterable[str], fields: list[str],
+    ) -> tuple[dict[str, dict], dict[str, str]]:
+        """按输入键返回最新记录和各批次的错误，保留数据库的字符比较语义。
+
+        SQL 返回输入位置，所以即使库的排序规则忽略大小写，也能把结果对应到原始输入码。
+        """
+        unique = list(dict.fromkeys(keys))
+        if not unique:
+            return {}, {}
+
+        info = self._get_code_key_info(table, field)
+        indexed = bool(info.get("indexed"))
+        collation = info.get("collation_name") or ""
+        if not re.fullmatch(r"[A-Za-z0-9_]+", collation):
+            collation = ""
+        use_json = bool(collation and not indexed
+                        and (info.get("compatibility_level") or 0) >= 130
+                        and len(unique) > CODE_LOOKUP_BATCH_SIZE)
+        batch_size = CODE_LOOKUP_SCAN_BATCH_SIZE if use_json else CODE_LOOKUP_BATCH_SIZE
+        found: dict[str, dict] = {}
+        errors: dict[str, str] = {}
+        for start in range(0, len(unique), batch_size):
+            batch = unique[start:start + batch_size]
+            sql, params = _latest_code_query(
+                table, field, fields, batch,
+                indexed=indexed, use_json=use_json, collation=collation,
+                data_type=info.get("data_type") or "",
+            )
+            try:
+                rows = self.execute(sql, params)
+            except DbError as exc:
+                detail = str(exc).split("\n语句：", 1)[0]
+                message = f"{table}.{field} 批量查找失败：{detail}"
+                errors.update(dict.fromkeys(batch, message))
+                continue
+            for row in rows:
+                key = batch[row.pop("_lookup_ordinal")]
+                found[key] = row
+        return found, errors
 
     def fetch_all_by_field(self, table: str, field: str, value: str,
                            fields: list[str]) -> list[dict[str, Any]]:

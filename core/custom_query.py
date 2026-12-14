@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Callable
 
-from db.connection import DbClient
-from .convert import format_cell
+from db.connection import DbClient, check_cancelled
+from .convert import format_cell, test_time_sort_key
 
 ProgressFn = Callable[[int, int, str], None]
 
@@ -37,7 +37,7 @@ BATCH_SIZE = 1000
 
 
 def detect_indexed_fields(client: DbClient, table: str) -> set[str]:
-    """返回该表「有索引的字段名」集合（读系统目录，只读方式）。
+    """返回该表有效、无筛选条件的索引首键字段（读系统目录）。
 
     查询 sys.indexes / sys.index_columns / sys.columns；失败时返回空集
     （视为无索引，走“整表加载”路径，结果依然正确）。
@@ -49,7 +49,8 @@ def detect_indexed_fields(client: DbClient, table: str) -> set[str]:
             "AND i.index_id = ic.index_id "
             "JOIN sys.columns c ON ic.object_id = c.object_id "
             "AND ic.column_id = c.column_id "
-            "WHERE i.object_id = OBJECT_ID(?) AND ic.key_ordinal > 0"
+            "WHERE i.object_id = OBJECT_ID(?) AND ic.key_ordinal = 1 "
+            "AND i.is_disabled = 0 AND i.is_hypothetical = 0 AND i.has_filter = 0"
         )
         rows = client.execute(sql, [f"dbo.{table}"])
         return {str(r.get("name", "")) for r in rows}
@@ -57,13 +58,15 @@ def detect_indexed_fields(client: DbClient, table: str) -> set[str]:
         return set()
 
 
-def _build_index(rows: list[dict], lookup_field: str) -> dict[str, list[dict]]:
-    index: dict[str, list[dict]] = {}
-    for r in rows:
-        key = str(r.get(lookup_field, "")).strip()
+def _add_to_index(index: dict[str, list[dict]], rows: list[dict],
+                  lookup_field: str, cancel_event=None) -> None:
+    for i, r in enumerate(rows):
+        if i % BATCH_SIZE == 0:
+            check_cancelled(cancel_event)
+        value = r.get(lookup_field)
+        key = "" if value is None else str(value).strip()
         if key:
             index.setdefault(key, []).append(r)
-    return index
 
 
 def run_custom_query(client: DbClient, table: str, lookup_field: str,
@@ -94,20 +97,22 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
         load_fields.append("TestTime")
     load_fields = list(dict.fromkeys(load_fields))
 
+    check_cancelled(cancel_event)
     indexed = detect_indexed_fields(client, table)
+    check_cancelled(cancel_event)
+    index: dict[str, list[dict]] = {}
 
     if lookup_field in indexed:
         # 有索引：分批 IN（快）
-        index: dict[str, list[dict]] = {}
-        total = len(codes)
+        lookup_codes = [code for code in dict.fromkeys((raw or "").strip() for raw in codes)
+                        if code]
+        total = len(lookup_codes)
         for i in range(0, total, BATCH_SIZE):
-            chunk = codes[i:i + BATCH_SIZE]
+            check_cancelled(cancel_event)
+            chunk = lookup_codes[i:i + BATCH_SIZE]
             found = client.fetch_by_field_in(table, lookup_field, chunk, load_fields,
                                              cancel_event=cancel_event)
-            for r in found:
-                key = str(r.get(lookup_field, "")).strip()
-                if key:
-                    index.setdefault(key, []).append(r)
+            _add_to_index(index, found, lookup_field, cancel_event)
             if progress:
                 progress(min(i + BATCH_SIZE, total), total,
                          f"批量查询 {min(i + BATCH_SIZE, total)}/{total}")
@@ -133,11 +138,12 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
                                             cancel_event=cancel_event)
         if progress:
             progress(-1, -1, "构建内存索引…")
-        index = _build_index(all_rows, lookup_field)
+        _add_to_index(index, all_rows, lookup_field, cancel_event)
 
     # 逐码输出（内存匹配，速度快；日期字段统一转成字符串，避免导出成 4XXXX.xxx）
     rows: list[list] = []
     for raw in codes:
+        check_cancelled(cancel_event)
         code = (raw or "").strip()
         if not code:
             continue
@@ -146,7 +152,7 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
             rows.append([code] + [""] * len(output_fields))
             continue
         if keep_latest:
-            latest = max(matches, key=lambda r: r.get("TestTime") or "")
+            latest = max(matches, key=test_time_sort_key)
             rows.append([code] + [format_cell(f, latest.get(f, ""), date_epoch)
                                   for f in output_fields])
         else:
@@ -154,4 +160,5 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
                 rows.append([code] + [format_cell(f, r.get(f, ""), date_epoch)
                                       for f in output_fields])
 
+    check_cancelled(cancel_event)
     return {"headers": headers, "rows": rows, "errors": []}
