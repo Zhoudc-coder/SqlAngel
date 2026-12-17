@@ -66,6 +66,11 @@ QFrame#cardHead[accent="green"]  { background: #E6F8F0; border-bottom: 1px solid
 QFrame#cardHead[accent="orange"] { background: #FFF3E2; border-bottom: 1px solid #FFE2BF; }
 QFrame#cardHead[accent="purple"] { background: #F0EDFE; border-bottom: 1px solid #DED6FB; }
 QFrame#cardHead[accent="teal"]   { background: #E4F8FB; border-bottom: 1px solid #C4EEF4; }
+QFrame#cardHead[fullCard="true"] {
+    border-bottom: none;
+    border-bottom-left-radius: 10px;
+    border-bottom-right-radius: 13px;
+}
 
 QLabel[cardTitle="true"] {
     font-size: 15px;
@@ -187,6 +192,17 @@ QDateTimeEdit::drop-down, QSpinBox::up-button, QSpinBox::down-button {
     border: none;
     width: 20px;
     background: transparent;
+}
+
+/* 标题行中的控件保留字号，只收紧内边距。 */
+QFrame#cardHead[fullCard="false"] QPushButton {
+    padding: 5px 14px;
+}
+QFrame#cardHead QLineEdit, QFrame#cardHead QComboBox, QFrame#cardHead QDateTimeEdit {
+    padding: 4px 10px;
+}
+QFrame#cardHead QLineEdit:focus, QFrame#cardHead QComboBox:focus, QFrame#cardHead QDateTimeEdit:focus {
+    padding: 3px 9px;
 }
 
 /* ==================== 复选框 ==================== */

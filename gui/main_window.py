@@ -131,11 +131,13 @@ class MainWindow(QMainWindow):
 
     def _card(self, title: str, accent: str,
               header_widgets: list[QWidget] | None = None,
-              lead_widgets: list[QWidget] | None = None) -> tuple[QFrame, QVBoxLayout]:
+              lead_widgets: list[QWidget] | None = None, *,
+              header_only: bool = False) -> tuple[QFrame, QVBoxLayout]:
         """卡片：彩色标题栏 + 白色内容区，模块边界清晰。
 
         lead_widgets : 紧跟标题右侧的控件（与标题保持一定间距，靠左）；
-        header_widgets: 最右侧的控件（靠右）。
+        header_widgets: 最右侧的控件（靠右）；
+        header_only: 使用留白较多的单行选项栏，隐藏空白内容区。
         """
         card = QFrame()
         card.setObjectName("card")
@@ -148,9 +150,11 @@ class MainWindow(QMainWindow):
             head = QFrame()
             head.setObjectName("cardHead")
             head.setProperty("accent", accent)
+            head.setProperty("fullCard", header_only)
             header = QHBoxLayout(head)
-            header.setContentsMargins(16, 9, 16, 9)
-            header.setSpacing(9)
+            header_padding = 10 if header_only else 4
+            header.setContentsMargins(16, header_padding, 16, header_padding)
+            header.setSpacing(16 if header_only else 9)
             if title:
                 t = QLabel(title)
                 t.setProperty("cardTitle", True)
@@ -169,9 +173,11 @@ class MainWindow(QMainWindow):
         body = QWidget()
         body.setObjectName("cardBody")
         body_lay = QVBoxLayout(body)
-        body_lay.setContentsMargins(16, 12, 16, 14)
-        body_lay.setSpacing(10)
+        body_lay.setContentsMargins(16, 7, 16, 7)
+        body_lay.setSpacing(7)
         outer.addWidget(body, 1)
+        if header_only:
+            body.hide()
         return card, body_lay
 
     @staticmethod
@@ -185,7 +191,7 @@ class MainWindow(QMainWindow):
         log = QPlainTextEdit()
         log.setObjectName("logView")
         log.setReadOnly(True)
-        log.setFixedHeight(64)
+        log.setFixedHeight(82)
         log.setPlaceholderText("日志输出…")
         progress = QProgressBar()
         progress.setVisible(False)
@@ -197,7 +203,7 @@ class MainWindow(QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 10, 4, 4)
-        lay.setSpacing(10)
+        lay.setSpacing(8)
 
         save_dir_name = self._time_save_dir().name
         lay.addWidget(self._banner(
@@ -293,7 +299,7 @@ class MainWindow(QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 10, 4, 4)
-        lay.setSpacing(10)
+        lay.setSpacing(8)
 
         lay.addWidget(self._banner(
             "多表查找：将输入码与勾选表的 SN 字段直接匹配，"
@@ -394,7 +400,7 @@ class MainWindow(QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 10, 4, 4)
-        lay.setSpacing(10)
+        lay.setSpacing(8)
 
         lay.addWidget(self._banner(
             "分Bin信息查询：输入一个 D结尾9位码 或 7结尾9位码，自动识别码类型并级联查询 "
@@ -452,7 +458,7 @@ class MainWindow(QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 10, 4, 4)
-        lay.setSpacing(10)
+        lay.setSpacing(8)
 
         lay.addWidget(self._banner(
             "多码转换：输入任意一类码，自动查出其他类别的码。支持勾选要查询/输出的码类别，"
@@ -461,10 +467,11 @@ class MainWindow(QMainWindow):
         card1, c1 = self._card("① 输入码", "blue")
         self.multi_codes = QPlainTextEdit()
         self.multi_codes.setPlaceholderText(
-            "每行一个码，例如：\nXXXX1234D（9位 D结尾）\nXXXX12347（9位 7结尾）\n48位SN（共48位）")
-        self.multi_codes.setFixedHeight(88)
+            "每行一个码，支持批量粘贴\n例如 XXXX1234D、XXXX12347 或 48 位 SN")
         self.multi_codes.textChanged.connect(self._on_multi_codes_edited)
         c1.addWidget(self.multi_codes)
+        self.multi_codes.ensurePolished()
+        self.multi_codes.setFixedHeight(88 - self.multi_codes.fontMetrics().lineSpacing())
         c1.addWidget(self._hint("按长度/结尾字符自动识别码类别（D/7/M/E/C/B/H/9/I 结尾 或 18位 A/B 或 48位）"))
         lay.addWidget(card1)
 
@@ -493,9 +500,6 @@ class MainWindow(QMainWindow):
         c2.addWidget(self.multi_category_list)
         lay.addWidget(card2)
 
-        card3, c3 = self._card("③ 转换选项", "orange")
-        row = QHBoxLayout()
-        row.setSpacing(10)
         self.multi_format = QComboBox()
         self.multi_format.addItems(["xlsx", "csv"])
         self.multi_include_input = QCheckBox("首列加输入码")
@@ -510,14 +514,12 @@ class MainWindow(QMainWindow):
         self.multi_export_btn.setObjectName("secondary")
         self.multi_export_btn.setEnabled(False)
         self.multi_export_btn.clicked.connect(self._on_multi_export)
-        row.addWidget(QLabel("导出格式:"))
-        row.addWidget(self.multi_format)
-        row.addWidget(self.multi_include_input)
-        row.addStretch(1)
-        row.addWidget(self.multi_import_btn)
-        row.addWidget(self.multi_query_btn)
-        row.addWidget(self.multi_export_btn)
-        c3.addLayout(row)
+        card3, _ = self._card(
+            "③ 转换选项", "orange",
+            lead_widgets=[QLabel("导出格式:"), self.multi_format, self.multi_include_input],
+            header_widgets=[self.multi_import_btn, self.multi_query_btn, self.multi_export_btn],
+            header_only=True,
+        )
         lay.addWidget(card3)
 
         card4, c4 = self._card("④ 转换结果", "teal")
@@ -537,7 +539,7 @@ class MainWindow(QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 10, 4, 4)
-        lay.setSpacing(10)
+        lay.setSpacing(8)
 
         lay.addWidget(self._banner(
             "自定义查询：选择数据表，用表里的某个字段作为查找键，查询该表其他一个或多个字段。"
@@ -605,11 +607,12 @@ class MainWindow(QMainWindow):
         self.custom_export_btn.setObjectName("secondary")
         self.custom_export_btn.setEnabled(False)
         self.custom_export_btn.clicked.connect(self._on_custom_export)
-        card3, c3 = self._card("③ 查询选项", "orange",
-                               lead_widgets=[self.custom_keep_latest],
-                               header_widgets=[self.custom_query_btn,
-                                               self.custom_cancel_btn,
-                                               self.custom_export_btn])
+        card3, _ = self._card("③ 查询选项", "orange",
+                              lead_widgets=[self.custom_keep_latest],
+                              header_widgets=[self.custom_query_btn,
+                                              self.custom_cancel_btn,
+                                              self.custom_export_btn],
+                              header_only=True)
         lay.addWidget(card3)
 
         # ④ 查询结果
@@ -629,6 +632,14 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _log(log: QPlainTextEdit, msg: str) -> None:
         log.appendPlainText(msg)
+
+    @staticmethod
+    def _log_query_speed(log: QPlainTextEdit, count: int, elapsed: float, count_basis: str) -> None:
+        rate = f"{count / elapsed:,.1f} 条/秒" if elapsed > 0 else "—"
+        log.appendPlainText(
+            f"总查询量 {count:,} 条（{count_basis}），查询耗时 {elapsed:,.3f} 秒，"
+            f"平均查询速度 {rate}。"
+        )
 
     @staticmethod
     def _ensure_suffix(path: str, suffix: str) -> str:
@@ -814,8 +825,10 @@ class MainWindow(QMainWindow):
 
         self.mt_query_btn.setEnabled(False)
         self.mt_export_btn.setEnabled(False)
+        self.mt_progress.setRange(0, len(codes))
+        self.mt_progress.setValue(0)
+        self.mt_progress.setFormat("正在连接数据库…")
         self.mt_progress.setVisible(True)
-        self.mt_progress.setRange(0, len(table_names))
         self._log(self.mt_log, f"开始多表查找：{len(table_names)} 张表，{len(codes)} 个码……")
 
         worker = Worker(make_multi_table_task(
@@ -833,7 +846,7 @@ class MainWindow(QMainWindow):
         else:
             self.mt_progress.setRange(0, total)
             self.mt_progress.setValue(cur)
-            self.mt_progress.setFormat(f"{msg}（{cur}/{total}）")
+            self.mt_progress.setFormat(f"{msg}（{cur:,}/{total:,}）")
 
     def _on_mt_done(self, result: dict) -> None:
         self.mt_query_btn.setEnabled(True)
@@ -851,6 +864,8 @@ class MainWindow(QMainWindow):
                   f"查询完成：共 {len(result['codes'])} 个码，{len(tables)} 张表。")
         for t in tables:
             self._log(self.mt_log, f"  {t['name']}：{len(t['rows'])} 行")
+        self._log_query_speed(self.mt_log, result["queried_count"], result["elapsed_seconds"],
+                              "各表已查不同 SN 合计")
 
         self.mt_export_btn.setEnabled(bool(tables))
         if tables:
@@ -979,6 +994,8 @@ class MainWindow(QMainWindow):
                                 f"失败 {len(result['errors'])} 行。")
         for err in result["errors"]:
             self._log(self.bin_log, f"  ✗ {err['code']}: {err['error']}")
+        self._log_query_speed(self.bin_log, len(result["rows"]), result["elapsed_seconds"],
+                              "输入码")
         self.bin_export_btn.setEnabled(True)
 
     def _on_bin_failed(self, msg: str) -> None:
@@ -1111,16 +1128,14 @@ class MainWindow(QMainWindow):
                          log=self.multi_log)
         ok = len(result["rows"]) - len(result["errors"])
         self._log(self.multi_log, f"转换完成：成功 {ok} 行，失败 {len(result['errors'])} 行。")
-        elapsed = result.get("elapsed_seconds", 0)
-        if elapsed > 0:
-            rate = len(result["rows"]) / elapsed
-            self._log(self.multi_log, f"查询与转换耗时 {elapsed:.1f} 秒，处理速度 {rate:.1f} 个/秒。")
         errors = result["errors"]
         if errors:
             details = "\n".join(f"  ✗ {e['code']}: {e['error']}" for e in errors[:100])
             self._log(self.multi_log, details)
             if len(errors) > 100:
                 self._log(self.multi_log, f"日志显示前 100 条失败明细，共 {len(errors)} 条。")
+        self._log_query_speed(self.multi_log, len(result["rows"]), result["elapsed_seconds"],
+                              "输入码")
         self.multi_export_btn.setEnabled(True)
 
     def _on_multi_failed(self, msg: str) -> None:
@@ -1289,7 +1304,7 @@ class MainWindow(QMainWindow):
     def _on_custom_progress(self, cur: int, total: int, msg: str) -> None:
         if total <= 0:
             self.custom_progress.setRange(0, 0)
-            self.custom_progress.setFormat(msg)
+            self._log(self.custom_log, msg)
         else:
             self.custom_progress.setRange(0, total)
             self.custom_progress.setValue(cur)
@@ -1306,6 +1321,8 @@ class MainWindow(QMainWindow):
         self._log(self.custom_log, f"查询完成：结果 {ok} 行，失败 {len(result['errors'])} 个码。")
         for err in result["errors"]:
             self._log(self.custom_log, f"  ✗ {err['code']}: {err['error']}")
+        self._log_query_speed(self.custom_log, result["input_count"], result["elapsed_seconds"],
+                              "输入码")
         self.custom_export_btn.setEnabled(True)
 
     def _on_custom_failed(self, msg: str) -> None:
@@ -1426,6 +1443,8 @@ class MainWindow(QMainWindow):
             self._log(self.time_log,
                       f"已保存 {saved_count} 张表到：{self._time_save_dir_current or self._time_save_dir()}")
         self._log(self.time_log, "查询完成。")
+        self._log_query_speed(self.time_log, sum(len(t["rows"]) for t in result["tables"]),
+                              result["elapsed_seconds"], "返回的数据行")
         self.time_export_btn.setEnabled(bool(result["tables"]))
         if result["tables"]:
             self._on_preview_changed()

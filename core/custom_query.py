@@ -2,6 +2,7 @@
 """自定义查询：用某张表的某个字段，查询该表其他一个或多个字段的数据。"""
 from __future__ import annotations
 
+from time import monotonic
 from typing import Callable
 
 from db.connection import DbClient, check_cancelled
@@ -126,18 +127,24 @@ def run_custom_query(client: DbClient, table: str, lookup_field: str,
                 progress(0, total_rows, f"查找字段无索引，正在加载 {table}")
             else:
                 progress(-1, -1, f"查找字段无索引，正在加载 {table} 相关列…")
+        last_read_report = monotonic()
 
         def on_rows(n: int) -> None:
-            if progress:
-                if total_rows > 0:
-                    progress(n, total_rows, f"加载 {table}")
-                else:
-                    progress(-1, -1, f"加载 {table}：已读取 {n} 行")
+            nonlocal last_read_report
+            if progress is None:
+                return
+            if 0 < total_rows and n <= total_rows:
+                progress(n, total_rows, f"加载 {table}")
+            else:
+                now = monotonic()
+                if now - last_read_report >= 1.0:
+                    last_read_report = now
+                    progress(-1, -1, f"加载 {table}，已读取 {n:,} 行")
 
         all_rows = client.fetch_all_columns(table, load_fields, on_rows=on_rows,
                                             cancel_event=cancel_event)
         if progress:
-            progress(-1, -1, "构建内存索引…")
+            progress(-1, -1, f"{table} 已读取 {len(all_rows):,} 行，正在构建内存索引…")
         _add_to_index(index, all_rows, lookup_field, cancel_event)
 
     # 逐码输出（内存匹配，速度快；日期字段统一转成字符串，避免导出成 4XXXX.xxx）

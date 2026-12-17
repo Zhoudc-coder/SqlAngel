@@ -16,6 +16,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -714,6 +715,41 @@ class TestMultiTable(unittest.TestCase):
                                     include_all=False, keep_latest=False)
         t1 = res["tables"][0]
         self.assertEqual(t1["rows"][0], ["A1D", "2026-01-02 10:30:00", "OK", "x"])
+
+    def test_progress_counts_sn_batches_per_table_and_preserves_result_rows(self):
+        updates = []
+        codes = ["A1D", "X1D", "B1D", "A1D"]
+        with patch("core.multi_table.BATCH_SIZE", 1), patch(
+            "core.multi_table.PROGRESS_INTERVAL", 0
+        ):
+            result = run_multi_table_query(
+                self._client(), self._registry(), ["T1", "T2"], codes,
+                progress=lambda current, total, message: updates.append((current, total, message)),
+            )
+
+        queries = [(current, total, msg.split(" · ")[0])
+                   for current, total, msg in updates if "已查不同 SN" in msg]
+        self.assertEqual(queries, [
+            (i, 3, f"第 {table_index}/2 张表 {table}")
+            for table_index, table in enumerate(("T1", "T2"), 1)
+            for i in range(4)
+        ])
+        self.assertEqual([row[0] for row in result["tables"][0]["rows"]],
+                         ["A1D", "A1D", "X1D", "B1D", "A1D", "A1D"])
+        self.assertEqual([row[0] for row in result["tables"][1]["rows"]], codes)
+        self.assertEqual(result["queried_count"], 6)
+        self.assertEqual(updates[-1][:2], (4, 4))
+
+    def test_progress_throttles_fast_batches_but_keeps_stage_boundaries(self):
+        updates = []
+        with patch("core.multi_table.BATCH_SIZE", 1), patch(
+            "core.multi_table.monotonic", return_value=1.0
+        ):
+            run_multi_table_query(
+                self._client(), self._registry(), ["T1"], ["A1D", "B1D", "X1D"],
+                progress=lambda current, total, message: updates.append((current, total)),
+            )
+        self.assertEqual(updates, [(0, 3), (3, 3), (0, 3), (3, 3)])
 
 
 if __name__ == "__main__":

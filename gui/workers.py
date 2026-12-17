@@ -53,11 +53,14 @@ class Worker(QThread):
 def make_bin_task(conn_cfg: dict, query_timeout: int, registry, codes: list[str],
                   include_query_code: bool, date_epoch: str):
     def task(progress=None):
+        started = perf_counter()
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
-            return run_bin_query(client, registry, codes, include_query_code,
-                                 date_epoch=date_epoch, progress=progress)
+            result = run_bin_query(client, registry, codes, include_query_code,
+                                   date_epoch=date_epoch, progress=progress)
+            result["elapsed_seconds"] = perf_counter() - started
+            return result
         finally:
             client.close()
     return task
@@ -68,26 +71,35 @@ def make_time_task(conn_cfg: dict, query_timeout: int, registry, table_names: li
                    max_rows: int, date_epoch: str,
                    save_dir: str | None = None, save_format: str = "xlsx"):
     def task(progress=None):
+        started = perf_counter()
+        save_elapsed = 0.0
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
             on_done = None
             if save_dir:
                 def _save_one(item: dict) -> None:
-                    p = Path(save_dir)
-                    p.mkdir(parents=True, exist_ok=True)
-                    fn = exporter.safe_filename(item["name"])
-                    if save_format == "csv":
-                        exporter.save_csv(p / f"{fn}.csv", item["headers"], item["rows"])
-                    else:
-                        exporter.save_xlsx(
-                            p / f"{fn}.xlsx",
-                            [(item["name"], item["headers"], item["rows"])])
+                    nonlocal save_elapsed
+                    save_started = perf_counter()
+                    try:
+                        p = Path(save_dir)
+                        p.mkdir(parents=True, exist_ok=True)
+                        fn = exporter.safe_filename(item["name"])
+                        if save_format == "csv":
+                            exporter.save_csv(p / f"{fn}.csv", item["headers"], item["rows"])
+                        else:
+                            exporter.save_xlsx(
+                                p / f"{fn}.xlsx",
+                                [(item["name"], item["headers"], item["rows"])])
+                    finally:
+                        save_elapsed += perf_counter() - save_started
                 on_done = _save_one
 
-            return run_time_query(client, registry, table_names, start, end, sn_filter,
-                                  include_all, max_rows, date_epoch=date_epoch,
-                                  progress=progress, on_table_done=on_done)
+            result = run_time_query(client, registry, table_names, start, end, sn_filter,
+                                    include_all, max_rows, date_epoch=date_epoch,
+                                    progress=progress, on_table_done=on_done)
+            result["elapsed_seconds"] = perf_counter() - started - save_elapsed
+            return result
         finally:
             client.close()
     return task
@@ -126,12 +138,16 @@ def make_custom_query_task(conn_cfg: dict, query_timeout: int, table: str,
                            cancel_event=None, date_epoch: str = "1900-01-01"):
     def task(progress=None):
         check_cancelled(cancel_event)
+        started = perf_counter()
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
-            return run_custom_query(client, table, lookup_field, output_fields,
-                                    codes, keep_latest, progress=progress,
-                                    cancel_event=cancel_event, date_epoch=date_epoch)
+            result = run_custom_query(client, table, lookup_field, output_fields,
+                                      codes, keep_latest, progress=progress,
+                                      cancel_event=cancel_event, date_epoch=date_epoch)
+            result["elapsed_seconds"] = perf_counter() - started
+            result["input_count"] = len(codes)
+            return result
         finally:
             client.close()
     return task
@@ -160,12 +176,15 @@ def make_multi_table_task(conn_cfg: dict, query_timeout: int, registry,
                           include_all: bool, keep_latest: bool,
                           date_epoch: str = "1900-01-01"):
     def task(progress=None):
+        started = perf_counter()
         client = DbClient(conn_cfg, query_timeout)
         client.connect()
         try:
-            return run_multi_table_query(client, registry, table_names, codes,
-                                         include_all, keep_latest, progress=progress,
-                                         date_epoch=date_epoch)
+            result = run_multi_table_query(client, registry, table_names, codes,
+                                           include_all, keep_latest, progress=progress,
+                                           date_epoch=date_epoch)
+            result["elapsed_seconds"] = perf_counter() - started
+            return result
         finally:
             client.close()
     return task

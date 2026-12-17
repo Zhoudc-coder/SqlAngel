@@ -83,7 +83,7 @@ def save_xlsx(path: str | Path, sheets: list[tuple[str, list[str], list[list]]])
 
     导出美化：
       - 表头：端正字体（微软雅黑）加粗、粗细适中，柔和蓝色底 + 细边框；
-      - 数据区：隔行淡暖色（浅米黄），便于横向对照，不刺眼；
+      - 数据区：白底与浅奶油色交替，便于横向对照；
       - 冻结首行 + 自动筛选，列宽统一。
       - 超出单个工作表容量时按原顺序续写，每个工作表重复表头。
     """
@@ -118,12 +118,12 @@ def _write_sheets(workbook, sheets: list[tuple[str, list[str], list[list]]]) -> 
         "font_color": "#2B3852",
         "valign": "vcenter",
     })
-    # 隔行淡暖色（浅米黄）
+    # 隔行浅奶油色
     band_fmt = workbook.add_format({
         "font_name": "Microsoft YaHei",
         "font_size": 10.5,
         "font_color": "#2B3852",
-        "bg_color": "#FDF6E7",
+        "bg_color": "#FFF9F1",
         "valign": "vcenter",
     })
 

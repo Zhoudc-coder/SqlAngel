@@ -111,6 +111,23 @@ class TestQueryRegressions(TestCase):
                     self._client(rows, indexed), self.TABLE, "SN", ["Result"], ["A"])
                 self.assertEqual(custom["rows"], [["A", "新"]])
 
+    def test_custom_scan_reports_read_counts_when_total_is_unknown(self):
+        client = self._client([], indexed=False)
+        client.count_rows_estimate.return_value = 0
+
+        def fetch(table, fields, on_rows, cancel_event):
+            on_rows(10_000)
+            on_rows(20_000)
+            return []
+
+        client.fetch_all_columns.side_effect = fetch
+        progress = Mock()
+        with patch("core.custom_query.monotonic", side_effect=[0.0, 0.1, 1.1]):
+            run_custom_query(client, self.TABLE, "SN", ["Result"], ["A"], progress=progress)
+        texts = [call.args[2] for call in progress.call_args_list]
+        self.assertFalse(any("10,000" in text for text in texts))
+        self.assertTrue(any("20,000" in text for text in texts))
+
     def test_null_lookup_value_does_not_match_literal_none(self):
         client = self._client([{"SN": None, "Result": "误匹配"}], indexed=False)
         result = run_custom_query(client, self.TABLE, "SN", ["Result"], ["None"],
