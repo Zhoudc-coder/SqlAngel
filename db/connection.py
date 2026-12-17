@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from time import perf_counter
 from typing import Any
 
 
 CODE_LOOKUP_BATCH_SIZE = 800
 CODE_LOOKUP_SCAN_BATCH_SIZE = 50_000
+MULTI_TABLE_SCAN_BATCH_SIZE = 25_000
 
 
 class DbError(Exception):
@@ -34,6 +36,37 @@ def quote_ident(name: str) -> str:
     return "[" + str(name).replace("]", "]]") + "]"
 
 
+def _code_value_type(keys: list[str], data_type: str) -> str:
+    # ASCII 短码可安全使用 varchar，避免把 varchar 索引列转成 Unicode。
+    if data_type in ("varchar", "char") and all(k.isascii() and len(k) <= 128 for k in keys):
+        return "varchar(128)"
+    return "nvarchar(128)" if all(len(k) <= 64 for k in keys) else "nvarchar(max)"
+
+
+def _key_collation(info: dict) -> str:
+    name = info.get("collation_name") or ""
+    return name if re.fullmatch(r"[A-Za-z0-9_]+", name) else ""
+
+
+def read_latest_rows(client: DbClient, table: str, field: str, keys: Iterable[str],
+                     fields: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
+    """统一批量查询接口，兼容只提供单码点查的客户端。"""
+    batch_lookup = getattr(client, "fetch_latest_code_rows", None)
+    if batch_lookup is not None:
+        return batch_lookup(table, field, keys, fields)
+
+    rows, errors = {}, {}
+    for key in dict.fromkeys(keys):
+        try:
+            row = client.fetch_latest_by_sn(table, field, key, fields)
+        except DbError as exc:
+            errors[key] = str(exc)
+        else:
+            if row:
+                rows[key] = row
+    return rows, errors
+
+
 def _latest_code_query(table: str, field: str, fields: list[str], keys: list[str], *,
                        indexed: bool, use_json: bool, collation: str,
                        data_type: str) -> tuple[str, list[str]]:
@@ -41,13 +74,7 @@ def _latest_code_query(table: str, field: str, fields: list[str], keys: list[str
     target = quote_ident(table)
     columns = ", ".join(quote_ident(f) for f in fields)
     qualified_columns = ", ".join(f"t.{quote_ident(f)}" for f in fields)
-    # 仅对短码做安全限宽。ASCII 输入可用 varchar，避免把 varchar 索引列转成 Unicode。
-    if data_type in ("varchar", "char") and all(k.isascii() and len(k) <= 128 for k in keys):
-        key_type = "varchar(128)"
-    elif all(len(k) <= 64 for k in keys):
-        key_type = "nvarchar(128)"
-    else:
-        key_type = "nvarchar(max)"
+    key_type = _code_value_type(keys, data_type)
 
     input_key = "k.[code]"
     if use_json:
@@ -286,9 +313,7 @@ class DbClient:
 
         info = self._get_code_key_info(table, field)
         indexed = bool(info.get("indexed"))
-        collation = info.get("collation_name") or ""
-        if not re.fullmatch(r"[A-Za-z0-9_]+", collation):
-            collation = ""
+        collation = _key_collation(info)
         use_json = bool(collation and not indexed
                         and (info.get("compatibility_level") or 0) >= 130
                         and len(unique) > CODE_LOOKUP_BATCH_SIZE)
@@ -313,6 +338,42 @@ class DbClient:
                 key = batch[row.pop("_lookup_ordinal")]
                 found[key] = row
         return found, errors
+
+    def iter_code_match_batches(
+        self, table: str, field: str, keys: list[str], fields: list[str], batch_size: int,
+    ) -> Iterator[tuple[list[str], list[dict], str, float]]:
+        """逐批取全部匹配行，返回输入批次、结果、查询方式和客户端取数耗时。"""
+        if not keys:
+            return
+        info = self._get_code_key_info(table, field)
+        collation = _key_collation(info)
+        use_json = bool(
+            collation and not info.get("indexed")
+            and (info.get("compatibility_level") or 0) >= 130 and len(keys) > batch_size
+        )
+        size = MULTI_TABLE_SCAN_BATCH_SIZE if use_json else batch_size
+        columns = ", ".join(quote_ident(f) for f in fields)
+        prefix = f"SELECT {columns} FROM {quote_ident(table)} WHERE {quote_ident(field)} IN ("
+        collation_sql = f" COLLATE {collation}" if collation else ""
+        for start in range(0, len(keys), size):
+            batch = keys[start:start + size]
+            key_type = _code_value_type(batch, info.get("data_type") or "")
+            if use_json:
+                values = (f"SELECT CONVERT({key_type}, [value]){collation_sql} "
+                          "FROM OPENJSON(CONVERT(nvarchar(max), ?))")
+                sql = f"{prefix}{values})"
+                params = [json.dumps(batch, ensure_ascii=True, separators=(",", ":"))]
+                mode = "JSON 集合查找"
+            else:
+                marker = f"CONVERT({key_type}, ?){collation_sql}"
+                values = ", ".join([marker] * len(batch))
+                sql = f"{prefix}{values})"
+                params = batch
+                mode = "参数批查"
+            started = perf_counter()
+            rows = self.execute(sql, params)
+            yield batch, rows, mode, perf_counter() - started
+            del rows
 
     def fetch_all_by_field(self, table: str, field: str, value: str,
                            fields: list[str]) -> list[dict[str, Any]]:

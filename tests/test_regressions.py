@@ -72,6 +72,7 @@ class TestQueryRegressions(TestCase):
 
     def _client(self, rows, indexed=True):
         client = Mock(spec=DbClient)
+        client.iter_code_match_batches = None
         client.execute.return_value = [{"name": "SN"}] if indexed else []
         client.fetch_all_columns.return_value = rows
         client.count_rows_estimate.return_value = len(rows)

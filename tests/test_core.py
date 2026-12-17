@@ -149,6 +149,47 @@ class TestBinQuery(unittest.TestCase):
         self.assertEqual(len(res["errors"]), 1)
         self.assertEqual(len(res["rows"][0]), len(res["headers"]))
 
+    def test_bin_groups_mixed_inputs_and_reports_only_completed_rows(self):
+        codes = ["ABC00001D", "ABC000017", "ABC00001D", "ABC00001X", "ABC00009D"]
+        expected = run_bin_query(self.client, self.reg, codes)
+        calls = []
+        actual_progress = []
+        fixture = self.client
+
+        class BatchClient:
+            def fetch_latest_code_rows(self, table, sn_field, keys, fields):
+                keys = list(dict.fromkeys(keys))
+                calls.append((table, sn_field, keys))
+                rows = {key: fixture.fetch_latest_by_sn(table, sn_field, key, fields)
+                        for key in keys}
+                return {key: row for key, row in rows.items() if row is not None}, {}
+
+        with patch("core.bin_query.BIN_BATCH_SIZE", 3):
+            result = run_bin_query(BatchClient(), self.reg, codes,
+                                   progress=lambda *args: actual_progress.append(args))
+        self.assertEqual(result["rows"], expected["rows"])
+        self.assertEqual(result["errors"], expected["errors"])
+        self.assertEqual([cur for cur, _, msg in actual_progress if msg == "已完成分Bin查询"],
+                         [3, 5])
+        self.assertEqual(calls[0][2], ["ABC00001D"])
+        self.assertEqual(len(calls), 12)
+
+    def test_failed_bin_step_preserves_fields_already_returned(self):
+        fixture = self.client
+
+        class BatchClient:
+            def fetch_latest_code_rows(self, table, sn_field, keys, fields):
+                if table == "Table_中框锁螺丝":
+                    return {}, dict.fromkeys(keys, "查询超时")
+                return {key: fixture.fetch_latest_by_sn(table, sn_field, key, fields)
+                        for key in keys}, {}
+
+        result = run_bin_query(BatchClient(), self.reg, ["ABC00001D"])
+        row = dict(zip(result["headers"], result["rows"][0]))
+        self.assertEqual(row["SN_Floor_L"], "FL")
+        self.assertEqual(row["SNB"], "")
+        self.assertEqual(result["errors"][0]["error"], "查询超时")
+
 
 class TestConfig(unittest.TestCase):
     def test_roundtrip(self):

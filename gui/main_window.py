@@ -864,6 +864,8 @@ class MainWindow(QMainWindow):
                   f"查询完成：共 {len(result['codes'])} 个码，{len(tables)} 张表。")
         for t in tables:
             self._log(self.mt_log, f"  {t['name']}：{len(t['rows'])} 行")
+        for detail in result.get("diagnostics", []):
+            self._log(self.mt_log, detail)
         self._log_query_speed(self.mt_log, result["queried_count"], result["elapsed_seconds"],
                               "各表已查不同 SN 合计")
 
@@ -992,8 +994,14 @@ class MainWindow(QMainWindow):
         self._fill_table(self.bin_table, result["headers"], result["rows"], log=self.bin_log)
         self._log(self.bin_log, f"查询完成：成功 {len(result['rows']) - len(result['errors'])} 行，"
                                 f"失败 {len(result['errors'])} 行。")
-        for err in result["errors"]:
-            self._log(self.bin_log, f"  ✗ {err['code']}: {err['error']}")
+        errors = result["errors"]
+        if errors:
+            details = "\n".join(f"  ✗ {e['code']}: {e['error']}" for e in errors[:100])
+            self._log(self.bin_log, details)
+            if len(errors) > 100:
+                self._log(self.bin_log, f"日志显示前 100 条失败明细，共 {len(errors):,} 条。")
+        for detail in result.get("diagnostics", []):
+            self._log(self.bin_log, detail)
         self._log_query_speed(self.bin_log, len(result["rows"]), result["elapsed_seconds"],
                               "输入码")
         self.bin_export_btn.setEnabled(True)

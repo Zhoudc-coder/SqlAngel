@@ -10,11 +10,10 @@
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Callable
 
-from db.connection import CODE_LOOKUP_SCAN_BATCH_SIZE, DbClient, DbError
+from db.connection import CODE_LOOKUP_SCAN_BATCH_SIZE, DbClient, read_latest_rows
 
 ProgressFn = Callable[[int, int, str], None]
 
@@ -168,25 +167,6 @@ class _Conversion:
 OutputField = tuple[int, str, str]
 
 
-def _read_codes(client: DbClient, table: str, field: str, keys: Iterable[str],
-                fields: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
-    batch_lookup = getattr(client, "fetch_latest_code_rows", None)
-    if batch_lookup is not None:
-        return batch_lookup(table, field, keys, fields)
-
-    # 兼容已有的单码查询适配器。桌面程序使用 DbClient 的批量接口。
-    rows, errors = {}, {}
-    for key in dict.fromkeys(keys):
-        try:
-            row = client.fetch_latest_by_sn(table, field, key, fields)
-        except DbError as exc:
-            errors[key] = str(exc)
-        else:
-            if row:
-                rows[key] = row
-    return rows, errors
-
-
 def _resolve_inputs(client: DbClient, items: list[_Conversion]) -> None:
     groups: dict[str, list[_Conversion]] = {}
     for item in items:
@@ -200,7 +180,7 @@ def _resolve_inputs(client: DbClient, items: list[_Conversion]) -> None:
         for field in search_fields:
             if not pending:
                 break
-            hits, failures = _read_codes(client, table, field,
+            hits, failures = read_latest_rows(client, table, field,
                                          (item.code for item in pending), fields)
             missing = []
             for item in pending:
@@ -228,7 +208,7 @@ def _resolve_brackets(client: DbClient, items: list[_Conversion]) -> None:
     pending = [item for item in items if not item.error and item.cs and not item.bracket]
     if not pending:
         return
-    hits, failures = _read_codes(client, BRACKET_TABLE, "CS中支撑_Sn",
+    hits, failures = read_latest_rows(client, BRACKET_TABLE, "CS中支撑_Sn",
                                  (item.cs for item in pending), ["SN"])
     for item in pending:
         item.error = failures.get(item.cs, "")
@@ -254,7 +234,7 @@ def _fill_table_outputs(client: DbClient, items: list[_Conversion], table: str,
     fields = list(dict.fromkeys(field for _, _, field in columns))
     if bridge_cs and any(not item.cs for item, _ in targets):
         fields.append("CS中支撑_Sn")
-    hits, failures = _read_codes(client, table, "SN", (key for _, key in targets), fields)
+    hits, failures = read_latest_rows(client, table, "SN", (key for _, key in targets), fields)
     for item, key in targets:
         if key in failures:
             item.error = failures[key]

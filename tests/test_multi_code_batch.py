@@ -13,6 +13,46 @@ from db.connection import DbClient, DbError
 
 
 class TestBatchQueries(TestCase):
+    def test_find_all_indexed_binds_characters_as_column_type(self):
+        client = DbClient({})
+        matches = [{"SN": "A"}, {"SN": "A"}]
+        client.execute = Mock(side_effect=[
+            [{"indexed": 1, "data_type": "varchar", "collation_name": "Chinese_PRC_CI_AS",
+              "compatibility_level": 150}],
+            matches,
+            [],
+        ])
+        batches = list(client.iter_code_match_batches("T", "SN", ["A", "B", "铝"], ["SN"], 2))
+        self.assertEqual([item[:3] for item in batches],
+                         [(["A", "B"], matches, "参数批查"), (["铝"], [], "参数批查")])
+        first_query, first_values = client.execute.call_args_list[1].args
+        last_query, last_values = client.execute.call_args_list[2].args
+        self.assertIn("CONVERT(varchar(128), ?) COLLATE Chinese_PRC_CI_AS", first_query)
+        self.assertIn("CONVERT(nvarchar(128), ?)", last_query)
+        self.assertEqual(first_values, ["A", "B"])
+        self.assertEqual(last_values, ["铝"])
+
+    def test_find_all_unindexed_uses_bounded_json_batches_and_preserves_duplicates(self):
+        client = DbClient({})
+        matches = [{"SN": "B", "Value": 1}, {"SN": "B", "Value": 2}]
+        client.execute = Mock(side_effect=[
+            [{"indexed": 0, "data_type": "varchar", "collation_name": "Chinese_PRC_CI_AS",
+              "compatibility_level": 150}],
+            matches,
+            [],
+        ])
+        with patch("db.connection.MULTI_TABLE_SCAN_BATCH_SIZE", 3):
+            batches = list(client.iter_code_match_batches("T", "SN", ["A", "B", "C", "D"],
+                                                          ["SN", "Value"], 2))
+        self.assertEqual([item[:3] for item in batches],
+                         [(["A", "B", "C"], matches, "JSON 集合查找"), (["D"], [], "JSON 集合查找")])
+        for call, keys in zip(client.execute.call_args_list[1:], (["A", "B", "C"], ["D"])):
+            sql, params = call.args
+            self.assertIn("[SN] IN (SELECT", sql)
+            self.assertIn("OPENJSON", sql)
+            self.assertEqual(len(params), 1)
+            self.assertEqual(json.loads(params[0]), keys)
+
     def test_indexed_batches_keep_input_ordinals_and_isolate_batch_failure(self):
         client = DbClient({})
         client.execute = Mock(side_effect=[

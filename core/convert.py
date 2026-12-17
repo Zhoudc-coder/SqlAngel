@@ -56,3 +56,16 @@ def format_cell(field_name: str, value, epoch: str = DEFAULT_EPOCH):
         except (ValueError, OverflowError, OSError):
             return value
     return value
+
+
+def make_row_formatter(fields: list[str], epoch: str):
+    """为固定列布局生成格式化函数，只对日期列调用日期转换。"""
+    date_fields = [(i, name) for i, name in enumerate(fields) if name in DATETIME_FIELDS]
+
+    def format_row(row: dict) -> list:
+        values = [row.get(name, "") for name in fields]
+        for i, name in date_fields:
+            values[i] = format_cell(name, values[i], epoch)
+        return values
+
+    return format_row

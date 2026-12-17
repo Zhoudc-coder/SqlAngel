@@ -158,8 +158,8 @@ Cavity_id, Fixture_id, full_sn, Test_Station, ruler, ...
 
 ### 5.1 分Bin信息查询（core/bin_query.py）
 - 输入 1 个 D 码或 7 码 → 自动识别类型 → 用 `Table_Bracket绑码` 反查出另一个码 →
-  按 `bin_mapping.json` 的 9 个 step 逐表点查 → 拼成一行宽表（185 列）导出。
-- 每张表按 SN 点查取 `TestTime` 最新一条。
+  按 `bin_mapping.json` 的 9 个 step 在当前输入批次内逐表合并查询，拼成一行宽表（185 列）导出。
+- 每张表按查找键批量取 `TestTime` 最新一条。批次结束后记录读取耗时和批内最耗时的表字段。
 - 可「导入查找」文件（自动识别 SN 列，支持有/无标题行）。
 
 ### 5.2 时间范围查询（core/time_query.py）
@@ -174,6 +174,7 @@ Cavity_id, Fixture_id, full_sn, Test_Station, ruler, ...
 ### 5.3 多表查找（core/multi_table.py）
 - 勾选多张表 + 输入/导入码 → 统一按各表主键 **`SN`** 批量查询。
 - 显示当前表序号和已查的不同 SN 数，整理阶段按原始输入条数更新。阶段内进度最多每 0.5 秒更新一次。
+- 参数类型尽量与 SN 字段一致。兼容级别允许且查找字段缺少可用索引时，用 `OPENJSON` 做较大批次的集合查找，逐批整理并释放原始记录。
 - 48 位明码反查关联部件由「多码转换」处理。
 - 每张表结果：首列输入码，后跟该表字段；**行序=输入码顺序**，查不到输出空行。
 - 选项：导出全部字段 / 只保留最新一条（按 TestTime）/ 多表合并到一个 xlsx（多 sheet）。
